@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { nanoid } from "nanoid";
 import { errorContent, jsonContent, zodToJsonSchema } from "./helpers.js";
-import { extractLastJsonValue, buildCritiqueOutputSchema } from "./critique-schema.js";
+import { extractLastJsonValue, buildCritiqueOutputSchema, validateCritiqueResult } from "./critique-schema.js";
 import { stabilizeCritiqueResult } from "./critique-bridge.js";
 import { wrapUntrusted } from "../security/untrusted-envelope.js";
 import { computeCost } from "../util/prices.js";
@@ -197,6 +197,12 @@ type CodexResult = {
    * signal, and discarding an otherwise valid verdict over it is worse.
    */
   pin_mismatch?: boolean;
+  /**
+   * True when a truncated critique verdict (cut off before its closing
+   * brackets, then padded with whitespace) was completed by appending only
+   * closing `}` / `]` characters. Never part of the critique output schema.
+   */
+  salvaged?: boolean;
 };
 
 type CodexGenerateInternalOptions = {
@@ -888,6 +894,9 @@ ${args.rubric_md}
 ` +
     `## Artifact
 ${wrappedArtifact}
+
+` +
+    `Reply with the JSON object only and stop immediately after its closing brace.
 `;
   const useDefaultSchema = !args.output_schema;
   const genArgs: z.infer<typeof GenerateSchema> = {
@@ -906,8 +915,21 @@ ${wrappedArtifact}
   };
   // Use the injected invoker when provided (test DI seam); fall back to the
   // real codexGenerate for all production paths.
-  const invoker = opts._invoke ?? ((ga) => codexGenerate(ga, opts));
-  const invoke = async () => invoker(genArgs);
+  // Capture the raw stdout of the last CLI run so the salvage step can read the
+  // final agent message (CodexResult carries no stdout).
+  let lastStdout = "";
+  const baseRunCli = opts._runCli ?? runCliWithRetry;
+  const capturingRunCli = async (o: CliRunOptions): Promise<CliRunResult> => {
+    const run = await baseRunCli(o);
+    lastStdout = run.stdout;
+    return run;
+  };
+  const invoker = opts._invoke ?? ((ga) => codexGenerate(ga, { ...opts, _runCli: capturingRunCli }));
+  const invoke = async () => {
+    lastStdout = "";
+    const res = await invoker(genArgs);
+    return salvageCritiqueResult(res, lastStdout, { cwd: args.cwd, model: effectiveModel });
+  };
   const result = useDefaultSchema
     ? await stabilizeCritiqueResult(invoke, { cwd: args.cwd, vendor: "codex" })
     : await invoke();
@@ -929,6 +951,85 @@ ${wrappedArtifact}
     );
   }
   return result;
+}
+
+// ─── Truncated-verdict salvage ───────────────────────────────────────────
+
+/**
+ * Complete a verdict that was cut off before its closing brackets. Trims
+ * trailing whitespace, then appends 1..3 closing characters (`}` / `]` only) in
+ * the order the bracket nesting implies. Never inserts any other character.
+ */
+export function salvageTruncatedVerdict(
+  text: string,
+): { ok: true; value: unknown; appended: string } | { ok: false } {
+  const trimmed = text.replace(/\s+$/, "");
+  if (!trimmed) return { ok: false };
+  try { return { ok: true, value: JSON.parse(trimmed), appended: "" }; } catch { /* try to complete */ }
+
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const ch of trimmed) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") { inString = true; continue; }
+    if (ch === "{") stack.push("}");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "}" || ch === "]") {
+      if (stack.pop() !== ch) return { ok: false };
+    }
+  }
+  if (inString || stack.length < 1 || stack.length > 3) return { ok: false };
+  const suffix = stack.reverse().join("");
+  try { return { ok: true, value: JSON.parse(trimmed + suffix), appended: suffix }; } catch { return { ok: false }; }
+}
+
+function isTimeoutResult(result: CodexResult): boolean {
+  const lastAttempt = result.attempts?.[result.attempts.length - 1];
+  return (
+    lastAttempt?.timed_out === true ||
+    result.exit_code === 124 ||
+    /timeout/i.test(result.reason ?? "") ||
+    /timeout/i.test(lastAttempt?.stderr_tail ?? "")
+  );
+}
+
+/**
+ * True when a non-timeout run ended non-zero with a last agent message that
+ * starts with `{` but is not valid JSON. parseCodexJsonl surfaces no
+ * incomplete / max_output_tokens signal, so this pair is the detection.
+ */
+export function isTruncatedVerdictResult(result: CodexResult, lastMessage?: string): boolean {
+  if (isTimeoutResult(result)) return false;
+  if (result.exit_code === 0) return false;
+  const msg = (lastMessage ?? "").trim();
+  if (!msg.startsWith("{")) return false;
+  try { JSON.parse(msg); return false; } catch { return true; }
+}
+
+function salvageCritiqueResult(
+  result: CodexResult,
+  stdout: string,
+  ctx: { cwd: string; model: string },
+): CodexResult {
+  if (!stdout) return result;
+  const items = parseCodexJsonl(stdout).items ?? [];
+  const lastMessage = items[items.length - 1];
+  if (lastMessage === undefined || !isTruncatedVerdictResult(result, lastMessage)) return result;
+  const salvaged = salvageTruncatedVerdict(lastMessage);
+  if (!salvaged.ok) return result;
+  const text = JSON.stringify(salvaged.value);
+  if (!validateCritiqueResult({ text, parsed: salvaged.value }).ok) return result;
+  log.warn(
+    { cwd: ctx.cwd, model: ctx.model, chars_appended: salvaged.appended.length, stdout_len: stdout.length },
+    "codex critique verdict was truncated; salvaged by appending closing brackets only",
+  );
+  return { ...result, parsed: salvaged.value, text, exit_code: 0, salvaged: true };
 }
 
 // ─── JSONL parsing ───────────────────────────────────────────────────────

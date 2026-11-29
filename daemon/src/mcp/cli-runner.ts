@@ -554,6 +554,8 @@ export type CliAttempt = {
   exit_code: number;
   stderr_tail: string;
   wall_ms: number;
+  /** True when execa killed the child for exceeding timeout_ms (execa's `timedOut`). */
+  timed_out?: boolean;
   /** "transient" | "persistent" — set after classification, only on failure */
   classification?: "transient" | "persistent";
 };
@@ -721,6 +723,7 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     let stdout = "";
     let stderr = "";
     let exitCode = 0;
+    let timedOut = false;
     try {
       // trackedExeca registers the child in ACTIVE_CHILDREN automatically.
       const result = await trackedExeca(opts.bin, opts.cliArgs, {
@@ -734,11 +737,13 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
       stdout = toStr(result.stdout);
       stderr = toStr(result.stderr);
       exitCode = result.exitCode ?? 0;
+      timedOut = result.timedOut === true;
     } catch (err) {
       const e = err as ExecaError;
       stdout = toStr(e.stdout);
       stderr = toStr(e.stderr);
       exitCode = (e.exitCode as number | undefined) ?? 1;
+      timedOut = e.timedOut === true;
     }
     const wall_ms = Date.now() - start;
     // Classify on BOTH streams: codex reports API faults as JSONL on stdout,
@@ -748,6 +753,7 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
       exit_code: exitCode,
       stderr_tail: stderr.slice(-512),
       wall_ms,
+      ...(timedOut ? { timed_out: true } : {}),
       classification: exitCode === 0 ? undefined : persistent ? "persistent" : "transient",
     });
     lastStdout = stdout;
