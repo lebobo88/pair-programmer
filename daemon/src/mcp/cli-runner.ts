@@ -49,6 +49,7 @@
  */
 
 import { execa, type ExecaError, type Options as ExecaOptions } from "execa";
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -284,14 +285,29 @@ export function trackedExecaNoRefuse(
  * (after seal-guard).  Both variants register identically.
  * abortAllInFlightChildren() treats them identically.
  *
- * KNOWN LIMITATION: only the direct child pid execa/Node hands back is ever
- * signalled (`ChildProcess.kill()`, called by `entry.kill` below and by
- * execa's own timeout/forceKillAfterDelay escalation). A launcher process
- * (e.g. a `.cmd`/`.bat` shim) whose real work runs in a grandchild is NOT
- * reaped on timeout or shutdown — the grandchild can outlive the direct
- * child. A prior revision added a process-TREE sweep (taskkill /T on
+ * KNOWN LIMITATION (generic trackedExeca callers, and shutdown): only the
+ * direct child pid execa/Node hands back is signalled (`ChildProcess.kill()`,
+ * called by `entry.kill` below and by execa's own timeout/forceKillAfterDelay
+ * escalation). A launcher process (e.g. a `.cmd`/`.bat` shim) whose real work
+ * runs in a grandchild is NOT reaped on timeout or shutdown there — the
+ * grandchild can outlive the direct child.
+ *
+ * SCOPED FIX (D3, lebobo88/pair-programmer#77): `runCliWithRetry` — the vendor
+ * CLI path (codex / agy / copilot) — owns its timeout instead of delegating it
+ * to execa. At timeout it ends the whole started tree (`_killProcessTree`:
+ * `taskkill /PID <pid> /T /F` on Windows, signal to the negative pgid on POSIX
+ * where that spawn is its own process group), only while the direct child's
+ * `exit` event has not fired (so a recycled pid is never signalled; no pid is
+ * ever recovered from the registry), with the timer clamped to 2^31-1 ms, and
+ * with no change to the options other trackedExeca callers pass (so
+ * `forceKillAfterDelay: false` is untouched). If inherited pipes keep execa's
+ * promise open, the attempt resolves anyway after POST_KILL_SETTLE_MS. A child
+ * that had already exited when the timeout fired cannot be tree-killed safely,
+ * so its orphaned descendants (if any) are left alone; the call still resolves.
+ *
+ * History: a prior revision added a process-TREE sweep (taskkill /T on
  * Windows, a recursive WMI descendant walk, and POSIX process-group
- * signalling) to close that gap, but it was withdrawn: three cross-vendor
+ * signalling) to close that gap for ALL callers, but it was withdrawn: three cross-vendor
  * review passes found the sweep itself introduced new defects — a backstop
  * timer that could overflow Node's signed-32-bit timer limit and misfire
  * near-instantly at large configured timeouts, a same-registry-entry guard
@@ -302,12 +318,15 @@ export function trackedExecaNoRefuse(
  * SIGKILL regardless). The sweep's only measured value was doctor's runtime,
  * which the bounded/parallel probe work below already delivers without it.
  */
+let _spawnTapForTest: ((file: string, args?: readonly string[], options?: ExecaOptions) => void) | null = null;
+
 function _spawnTracked(
   file: string,
   args?: readonly string[],
   options?: ExecaOptions,
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): ReturnType<typeof execa<any>> {
+  _spawnTapForTest?.(file, args, options);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const child = execa(file, args as string[], options as any);
   // Wrap the child promise so we can await exit without .kill() interfering.
@@ -697,6 +716,109 @@ export function isPersistentStdout(stdout: string): boolean {
   }
   return false;
 }
+// ─── per-attempt spawn with process-tree kill (D3) ─────────────────────────
+
+/** After the tree kill, how long an attempt waits for execa before resolving anyway. */
+export const POST_KILL_SETTLE_MS = 2_000;
+/** Node's setTimeout overflows (and fires at ~1 ms) above the signed 32-bit limit. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+type KillableChild = { pid?: number; kill: (signal?: NodeJS.Signals | number) => boolean };
+type TreeKillFn = (pid: number, child: KillableChild) => void;
+
+/**
+ * End the process tree rooted at `pid`. Callers MUST only pass the pid of a
+ * child this module started whose `exit` event has not fired.
+ */
+function _killProcessTree(pid: number, child: KillableChild): void {
+  const direct = (): void => { try { child.kill("SIGKILL"); } catch { /* best-effort */ } };
+  if (process.platform === "win32") {
+    try {
+      const tk = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      tk.on("error", direct);
+      tk.on("exit", (code) => { if (code !== 0) direct(); });
+    } catch { direct(); }
+    return;
+  }
+  // POSIX: the attempt spawns detached (own process group), so -pid is its pgid.
+  try { process.kill(-pid, "SIGKILL"); } catch { direct(); }
+}
+
+let _treeKill: TreeKillFn = _killProcessTree;
+/** Test-only: replace the tree-kill (spy / simulate a signal-only kill). null restores. */
+export function _setTreeKillForTest(fn: TreeKillFn | null): void {
+  _treeKill = fn ?? _killProcessTree;
+}
+/** Test-only: observe the (file, args, options) every trackedExeca spawn receives. */
+export function _setSpawnTapForTest(fn: typeof _spawnTapForTest): void {
+  _spawnTapForTest = fn;
+}
+
+async function _runCliAttempt(opts: CliRunOptions): Promise<{
+  stdout: string; stderr: string; exitCode: number; timedOut: boolean;
+}> {
+  const requested = opts.timeout_ms ?? DEFAULT_CLI_TIMEOUT_MS;
+  const child = trackedExeca(opts.bin, opts.cliArgs, {
+    cwd: opts.cwd,
+    reject: false,
+    windowsHide: true,
+    stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
+    // POSIX: own process group so the tree kill can signal -pgid.
+    ...(process.platform !== "win32" ? { detached: true } : {}),
+  });
+  let exited = false;
+  child.once("exit", () => { exited = true; });
+  let partialOut = "";
+  let partialErr = "";
+  const PARTIAL_CAP = 4_000_000;
+  child.stdout?.on("data", (c: Buffer | string) => { if (partialOut.length < PARTIAL_CAP) partialOut += c.toString(); });
+  child.stderr?.on("data", (c: Buffer | string) => { if (partialErr.length < PARTIAL_CAP) partialErr += c.toString(); });
+
+  let timedOut = false;
+  let signalSettle: () => void = () => {};
+  const settleDeadline = new Promise<"deadline">((res) => { signalSettle = () => res("deadline"); });
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (Number.isFinite(requested) && requested > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      // Only a child whose exit event has NOT fired is signalled, so a recycled
+      // pid can never be hit.
+      if (!exited && child.pid !== undefined) {
+        try { _treeKill(child.pid, child); } catch (err) { log.warn({ err }, "cli-runner: tree kill failed"); }
+      }
+      settleTimer = setTimeout(signalSettle, POST_KILL_SETTLE_MS);
+    }, Math.min(requested, MAX_TIMER_MS));
+  }
+  try {
+    const outcome = await Promise.race([
+      child.then((r: unknown) => ({ ok: r }), (e: unknown) => ({ err: e })),
+      settleDeadline,
+    ]) as { ok: Record<string, unknown> } | { err: unknown } | "deadline";
+    const note = `[pp cli-runner] timeout: no result ${requested} ms after start; process tree killed`;
+    if (outcome === "deadline") {
+      // execa never settled (inherited pipes held open past the kill): resolve
+      // ourselves, drop the pipes, and report a timeout.
+      try { child.stdout?.destroy(); child.stderr?.destroy(); child.stdin?.destroy(); } catch { /* best-effort */ }
+      return { stdout: partialOut, stderr: `${partialErr}\n${note}`, exitCode: 124, timedOut: true };
+    }
+    if ("err" in outcome) throw outcome.err;
+    const result = outcome.ok as { stdout?: unknown; stderr?: unknown; exitCode?: number; signal?: string; failed?: boolean };
+    const stderr = toStr(result.stderr);
+    return {
+      stdout: toStr(result.stdout),
+      stderr: timedOut ? `${stderr}\n${note}` : stderr,
+      // A signal-killed child has no exitCode; never record that as success.
+      exitCode: result.exitCode ?? (timedOut ? 124 : result.signal || result.failed ? 1 : 0),
+      timedOut,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (settleTimer) clearTimeout(settleTimer);
+  }
+}
+
 /**
  * Run the sub-CLI with one server-side retry on transient failure. Each
  * attempt's outcome is captured into `attempts[]`. Persistent failures (per
@@ -726,18 +848,11 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     let timedOut = false;
     try {
       // trackedExeca registers the child in ACTIVE_CHILDREN automatically.
-      const result = await trackedExeca(opts.bin, opts.cliArgs, {
-        cwd: opts.cwd,
-        timeout: opts.timeout_ms ?? DEFAULT_CLI_TIMEOUT_MS,
-        reject: false,
-        windowsHide: true,
-        stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
-        ...(opts.input !== undefined ? { input: opts.input } : {}),
-      });
-      stdout = toStr(result.stdout);
-      stderr = toStr(result.stderr);
-      exitCode = result.exitCode ?? 0;
-      timedOut = result.timedOut === true;
+      const result = await _runCliAttempt(opts);
+      stdout = result.stdout;
+      stderr = result.stderr;
+      exitCode = result.exitCode;
+      timedOut = result.timedOut;
     } catch (err) {
       const e = err as ExecaError;
       stdout = toStr(e.stdout);
@@ -768,6 +883,10 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     );
 
     if (persistent) break;
+    // A timed-out attempt is never retried (keyed on the attempt's own
+    // timed_out flag, not on its exit code): a retry would double the call's
+    // wall clock past timeout_ms for a CLI that already burned the whole budget.
+    if (timedOut) break;
     if (i === totalAttempts - 1) break;
     await sleep(CRITIQUE_RETRY_BACKOFF_MS);
   }
