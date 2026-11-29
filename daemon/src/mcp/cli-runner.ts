@@ -749,6 +749,12 @@ let _treeKill: TreeKillFn = _killProcessTree;
 export function _setTreeKillForTest(fn: TreeKillFn | null): void {
   _treeKill = fn ?? _killProcessTree;
 }
+type ChildSettleFn = (child: any) => Promise<unknown>;
+let _childSettle: ChildSettleFn | null = null;
+/** Test-only: replace the promise the attempt awaits for the child (reject / never settle). null restores. */
+export function _setChildSettleForTest(fn: ChildSettleFn | null): void {
+  _childSettle = fn;
+}
 /** Test-only: observe the (file, args, options) every trackedExeca spawn receives. */
 export function _setSpawnTapForTest(fn: typeof _spawnTapForTest): void {
   _spawnTapForTest = fn;
@@ -793,7 +799,7 @@ async function _runCliAttempt(opts: CliRunOptions): Promise<{
   }
   try {
     const outcome = await Promise.race([
-      child.then((r: unknown) => ({ ok: r }), (e: unknown) => ({ err: e })),
+      (_childSettle ? _childSettle(child) : (child as Promise<unknown>)).then((r: unknown) => ({ ok: r }), (e: unknown) => ({ err: e })),
       settleDeadline,
     ]) as { ok: Record<string, unknown> } | { err: unknown } | "deadline";
     const note = `[pp cli-runner] timeout: no result ${requested} ms after start; process tree killed`;
@@ -803,14 +809,28 @@ async function _runCliAttempt(opts: CliRunOptions): Promise<{
       try { child.stdout?.destroy(); child.stderr?.destroy(); child.stdin?.destroy(); } catch { /* best-effort */ }
       return { stdout: partialOut, stderr: `${partialErr}\n${note}`, exitCode: 124, timedOut: true };
     }
-    if ("err" in outcome) throw outcome.err;
+    if ("err" in outcome) {
+      // execa no longer owns the timeout, so a rejection after our timer fired
+      // carries no timedOut flag: keep the timeout state here instead of
+      // throwing it away (the caller would record a plain, retryable failure).
+      if (!timedOut) throw outcome.err;
+      const e =outcome.err as { stdout?: unknown; stderr?: unknown; exitCode?: number };
+      return {
+        stdout: toStr(e?.stdout) || partialOut,
+        stderr: `${toStr(e?.stderr) || partialErr}\n${note}`,
+        exitCode: e?.exitCode || 124,
+        timedOut: true,
+      };
+    }
     const result = outcome.ok as { stdout?: unknown; stderr?: unknown; exitCode?: number; signal?: string; failed?: boolean };
     const stderr = toStr(result.stderr);
     return {
       stdout: toStr(result.stdout),
       stderr: timedOut ? `${stderr}\n${note}` : stderr,
       // A signal-killed child has no exitCode; never record that as success.
-      exitCode: result.exitCode ?? (timedOut ? 124 : result.signal || result.failed ? 1 : 0),
+      // A timed-out attempt is NEVER exit 0, even if the child exited 0 in the
+      // window between the timer firing and the asynchronous kill landing.
+      exitCode: timedOut ? (result.exitCode || 124) : (result.exitCode ?? (result.signal || result.failed ? 1 : 0)),
       timedOut,
     };
   } finally {

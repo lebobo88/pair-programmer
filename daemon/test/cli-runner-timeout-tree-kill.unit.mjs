@@ -218,6 +218,85 @@ test("execa resolving after a signal-only timeout kill is still a non-zero exit 
   }
 });
 
+// ── (4b) critique round 2: race, rejection, settle deadline ────────────────
+// Polls for a flag file and exits 0 as soon as it appears (the test's kill seam
+// writes it, so the child exits 0 right after the timer fires, deterministically).
+const EXIT0_ON_FLAG = script("exit0-on-flag.cjs",
+  `const fs = require("node:fs");\n` +
+  `fs.writeFileSync(process.env.PP_TEST_PIDFILE, JSON.stringify({ parent: process.pid }));\n` +
+  `setInterval(() => { if (fs.existsSync(process.env.PP_TEST_FLAG)) process.exit(0); }, 20);\n`);
+
+test("race: a child that exits 0 after the timer fired is still reported non-zero and timed out", HARD, async () => {
+  const flag = join(mkdtempSync(join(tmpdir(), "pp-cli-tree-kill-flag-")), "go");
+  process.env.PP_TEST_FLAG = flag;
+  // the seam does NOT kill: it only lets the fake CLI exit 0 right after the timer
+  cliRunner._setTreeKillForTest(() => { writeFileSync(flag, "1"); });
+  try {
+    const { run, pidFile } = await runFake(EXIT0_ON_FLAG);
+    readPids(pidFile);
+    assert.notEqual(run.exit_code, 0, "exit_code must not be 0 for a timed-out attempt");
+    assert.equal(run.attempts[0].timed_out, true);
+    assert.notEqual(run.attempts[0].exit_code, 0);
+    assert.equal(run.attempts.length, 1, "not retried");
+  } finally {
+    cliRunner._setTreeKillForTest(null);
+    delete process.env.PP_TEST_FLAG;
+  }
+});
+
+test("rejection after the timeout keeps timed_out, a non-zero exit, and is not retried", HARD, async () => {
+  // the real tree kill runs; then the child promise REJECTS (as if execa threw)
+  cliRunner._setChildSettleForTest((child) => child.then(() => {
+    throw Object.assign(new Error("execa rejected"), { exitCode: 0, stdout: "", stderr: "" });
+  }));
+  try {
+    const { run, wall, pidFile } = await runFake(HANG);
+    const pids = readPids(pidFile);
+    assert.ok(wall < RESOLVE_BUDGET_MS, `resolved in ${wall} ms`);
+    assert.equal(run.attempts[0].timed_out, true, "timed_out preserved across rejection");
+    assert.notEqual(run.exit_code, 0);
+    assert.equal(run.attempts.length, 1, "not retried");
+    assert.ok(await waitDead(pids.parent));
+  } finally {
+    cliRunner._setChildSettleForTest(null);
+  }
+});
+
+test("settle deadline: execa never settles after the kill -> bounded 124, streams destroyed, one attempt", HARD, async () => {
+  const MARGIN = 1500;
+  let captured;
+  // no kill at all, and the child promise stays pending forever
+  cliRunner._setTreeKillForTest(() => {});
+  cliRunner._setChildSettleForTest((child) => { captured = child; return new Promise(() => {}); });
+  const pidFile = freshPidFile();
+  try {
+    const t0 = Date.now();
+    const run = await runCliWithRetry({
+      bin: process.execPath, cliArgs: [WITH_GRANDCHILD], cwd: makeProject(), vendor: "codex", timeout_ms: TIMEOUT_MS,
+    });
+    const wall = Date.now() - t0;
+    assert.ok(wall >= TIMEOUT_MS, `resolved too early (${wall} ms)`);
+    assert.ok(wall < TIMEOUT_MS + POST_KILL_SETTLE_MS + MARGIN, `not bounded: ${wall} ms`);
+    assert.equal(run.exit_code, 124);
+    assert.equal(run.attempts.length, 1);
+    assert.equal(run.attempts[0].timed_out, true);
+    assert.equal(run.attempts[0].exit_code, 124);
+    assert.ok(timeoutEvidence(run));
+    // the child was never killed, so only our code can have destroyed these
+    assert.equal(captured.stdout.destroyed, true, "stdout destroyed");
+    assert.equal(captured.stderr.destroyed, true, "stderr destroyed");
+  } finally {
+    cliRunner._setTreeKillForTest(null);
+    cliRunner._setChildSettleForTest(null);
+    // clean up by recorded pid only (the fake was deliberately left running)
+    if (existsSync(pidFile)) {
+      const p = readPids(pidFile);
+      killTreeIfAlive(p.parent);
+      killTreeIfAlive(p.grandchild);
+    }
+  }
+});
+
 // ── (5) host addition 3: the three withdrawn-sweep defects ─────────────────
 for (const huge of [2 ** 31 + 1000, Number.MAX_SAFE_INTEGER]) {
   test(`(a) timeout_ms=${huge} does not overflow into an immediate kill`, HARD, async () => {
