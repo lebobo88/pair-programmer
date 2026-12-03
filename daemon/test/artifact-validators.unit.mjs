@@ -341,6 +341,8 @@ it("buildCritiqueOutputSchema sets additionalProperties=false on every object no
       queue.push(...Object.values(node.properties));
     }
     if (node.items) queue.push(node.items);
+    // findings_provenance is nullable via anyOf (#105): descend into its branches.
+    if (Array.isArray(node.anyOf)) queue.push(...node.anyOf);
   }
 });
 

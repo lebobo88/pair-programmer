@@ -576,7 +576,9 @@ export type CliAttempt = {
   /** True when execa killed the child for exceeding timeout_ms (execa's `timedOut`). */
   timed_out?: boolean;
   /** "transient" | "persistent" — set after classification, only on failure */
-  classification?: "transient" | "persistent";
+  classification?: "transient" | "persistent" | "schema_stall";
+  /** True when the schema-stall watchdog killed the child (pair-programmer#105). */
+  schema_stall?: boolean;
 };
 
 export type CliRunResult = {
@@ -612,6 +614,15 @@ export interface CliRunOptions {
    * codex session, and its tool description states a single-attempt bound.
    */
   retry_on_transient?: boolean;
+  /**
+   * Opt-in schema-stall watchdog (pair-programmer#105), for codex `--output-schema`
+   * runs. Armed when a `turn.started` JSONL event is seen on stdout and satisfied by
+   * any `item.*` event (cleared as well by `turn.completed`, `turn.failed` or `error`).
+   * If this many ms elapse after `turn.started` with no such event the process tree
+   * is killed and the attempt is classified `schema_stall`: non-transient, never
+   * retried. Unset (or <= 0) leaves behaviour exactly as before.
+   */
+  schema_stall_ms?: number;
 }
 
 /** Attempts `runCliWithRetry` will make at most for these options. */
@@ -761,7 +772,7 @@ export function _setSpawnTapForTest(fn: typeof _spawnTapForTest): void {
 }
 
 async function _runCliAttempt(opts: CliRunOptions): Promise<{
-  stdout: string; stderr: string; exitCode: number; timedOut: boolean;
+  stdout: string; stderr: string; exitCode: number; timedOut: boolean; schemaStall: boolean;
 }> {
   const requested = opts.timeout_ms ?? DEFAULT_CLI_TIMEOUT_MS;
   const child = trackedExeca(opts.bin, opts.cliArgs, {
@@ -778,14 +789,58 @@ async function _runCliAttempt(opts: CliRunOptions): Promise<{
   let partialOut = "";
   let partialErr = "";
   const PARTIAL_CAP = 4_000_000;
-  child.stdout?.on("data", (c: Buffer | string) => { if (partialOut.length < PARTIAL_CAP) partialOut += c.toString(); });
   child.stderr?.on("data", (c: Buffer | string) => { if (partialErr.length < PARTIAL_CAP) partialErr += c.toString(); });
 
   let timedOut = false;
+  let schemaStall = false;
   let signalSettle: () => void = () => {};
   const settleDeadline = new Promise<"deadline">((res) => { signalSettle = () => res("deadline"); });
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  // Schema-stall watchdog (#105): armed on a `turn.started` JSONL line, satisfied
+  // by any `item.*` event. Only active when the caller opted in via schema_stall_ms.
+  const stallMs = opts.schema_stall_ms;
+  const stallEnabled = typeof stallMs === "number" && Number.isFinite(stallMs) && stallMs > 0;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  let stallDone = false; // an item.* / terminal event was seen: never re-arm
+  let lineBuf = "";
+  const clearStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = undefined; } };
+  const onStallEvent = (type: string) => {
+    if (type === "turn.started") {
+      if (!stallDone && !stallTimer && stallEnabled) {
+        stallTimer = setTimeout(() => {
+          stallTimer = undefined;
+          if (exited || timedOut) return;
+          schemaStall = true;
+          if (child.pid !== undefined) {
+            try { _treeKill(child.pid, child); } catch (err) { log.warn({ err }, "cli-runner: tree kill failed"); }
+          }
+          settleTimer = setTimeout(signalSettle, POST_KILL_SETTLE_MS);
+        }, Math.min(stallMs as number, MAX_TIMER_MS));
+      }
+    } else if (type.startsWith("item.") || type === "turn.completed" || type === "turn.failed" || type === "error") {
+      stallDone = true;
+      clearStall();
+    }
+  };
+  child.stdout?.on("data", (c: Buffer | string) => {
+    const text = c.toString();
+    if (partialOut.length < PARTIAL_CAP) partialOut += text;
+    if (!stallEnabled || stallDone) return;
+    lineBuf += text;
+    let nl: number;
+    while ((nl = lineBuf.indexOf("\n")) >= 0) {
+      const line = lineBuf.slice(0, nl).trim();
+      lineBuf = lineBuf.slice(nl + 1);
+      if (!line.startsWith("{")) continue;
+      try {
+        const ev = JSON.parse(line) as { type?: unknown };
+        if (typeof ev.type === "string") onStallEvent(ev.type);
+      } catch { /* not a JSONL event line */ }
+    }
+    if (lineBuf.length > 1_000_000) lineBuf = "";
+  });
   if (Number.isFinite(requested) && requested > 0) {
     timer = setTimeout(() => {
       timedOut = true;
@@ -802,39 +857,45 @@ async function _runCliAttempt(opts: CliRunOptions): Promise<{
       (_childSettle ? _childSettle(child) : (child as Promise<unknown>)).then((r: unknown) => ({ ok: r }), (e: unknown) => ({ err: e })),
       settleDeadline,
     ]) as { ok: Record<string, unknown> } | { err: unknown } | "deadline";
-    const note = `[pp cli-runner] timeout: no result ${requested} ms after start; process tree killed`;
+    const note = schemaStall
+      ? `[pp cli-runner] schema_stall: no item.* event ${stallMs} ms after turn.started under --output-schema; process tree killed`
+      : `[pp cli-runner] timeout: no result ${requested} ms after start; process tree killed`;
+    const killedByUs = timedOut || schemaStall;
     if (outcome === "deadline") {
       // execa never settled (inherited pipes held open past the kill): resolve
       // ourselves, drop the pipes, and report a timeout.
       try { child.stdout?.destroy(); child.stderr?.destroy(); child.stdin?.destroy(); } catch { /* best-effort */ }
-      return { stdout: partialOut, stderr: `${partialErr}\n${note}`, exitCode: 124, timedOut: true };
+      return { stdout: partialOut, stderr: `${partialErr}\n${note}`, exitCode: 124, timedOut: !schemaStall, schemaStall };
     }
     if ("err" in outcome) {
       // execa no longer owns the timeout, so a rejection after our timer fired
       // carries no timedOut flag: keep the timeout state here instead of
       // throwing it away (the caller would record a plain, retryable failure).
-      if (!timedOut) throw outcome.err;
+      if (!killedByUs) throw outcome.err;
       const e =outcome.err as { stdout?: unknown; stderr?: unknown; exitCode?: number };
       return {
         stdout: toStr(e?.stdout) || partialOut,
         stderr: `${toStr(e?.stderr) || partialErr}\n${note}`,
         exitCode: e?.exitCode || 124,
-        timedOut: true,
+        timedOut: !schemaStall,
+        schemaStall,
       };
     }
     const result = outcome.ok as { stdout?: unknown; stderr?: unknown; exitCode?: number; signal?: string; failed?: boolean };
     const stderr = toStr(result.stderr);
     return {
       stdout: toStr(result.stdout),
-      stderr: timedOut ? `${stderr}\n${note}` : stderr,
+      stderr: killedByUs ? `${stderr}\n${note}` : stderr,
       // A signal-killed child has no exitCode; never record that as success.
       // A timed-out attempt is NEVER exit 0, even if the child exited 0 in the
       // window between the timer firing and the asynchronous kill landing.
-      exitCode: timedOut ? (result.exitCode || 124) : (result.exitCode ?? (result.signal || result.failed ? 1 : 0)),
+      exitCode: killedByUs ? (result.exitCode || 124) : (result.exitCode ?? (result.signal || result.failed ? 1 : 0)),
       timedOut,
+      schemaStall,
     };
   } finally {
     if (timer) clearTimeout(timer);
+    clearStall();
     if (settleTimer) clearTimeout(settleTimer);
   }
 }
@@ -866,6 +927,7 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     let stderr = "";
     let exitCode = 0;
     let timedOut = false;
+    let schemaStall = false;
     try {
       // trackedExeca registers the child in ACTIVE_CHILDREN automatically.
       const result = await _runCliAttempt(opts);
@@ -873,6 +935,7 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
       stderr = result.stderr;
       exitCode = result.exitCode;
       timedOut = result.timedOut;
+      schemaStall = result.schemaStall;
     } catch (err) {
       const e = err as ExecaError;
       stdout = toStr(e.stdout);
@@ -883,13 +946,16 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     const wall_ms = Date.now() - start;
     // Classify on BOTH streams: codex reports API faults as JSONL on stdout,
     // agy and spawn-level faults land on stderr.
-    const persistent = exitCode !== 0 && (isPersistentStderr(stderr) || isPersistentStdout(stdout));
+    const persistent = exitCode !== 0 && !schemaStall && (isPersistentStderr(stderr) || isPersistentStdout(stdout));
     attempts.push({
       exit_code: exitCode,
       stderr_tail: stderr.slice(-512),
       wall_ms,
       ...(timedOut ? { timed_out: true } : {}),
-      classification: exitCode === 0 ? undefined : persistent ? "persistent" : "transient",
+      ...(schemaStall ? { schema_stall: true } : {}),
+      classification: exitCode === 0
+        ? undefined
+        : schemaStall ? "schema_stall" : persistent ? "persistent" : "transient",
     });
     lastStdout = stdout;
     lastStderr = stderr;
@@ -903,6 +969,9 @@ export async function runCliWithRetry(opts: CliRunOptions): Promise<CliRunResult
     );
 
     if (persistent) break;
+    // A schema stall is non-transient: the same schema stalls the same way on a
+    // retry, so never burn another full window (#105).
+    if (schemaStall) break;
     // A timed-out attempt is never retried (keyed on the attempt's own
     // timed_out flag, not on its exit code): a retry would double the call's
     // wall clock past timeout_ms for a CLI that already burned the whole budget.

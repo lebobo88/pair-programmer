@@ -306,16 +306,15 @@ await record("criterion 12: buildCritiqueOutputSchema exposes findings_provenanc
   const schema = buildCritiqueOutputSchema();
   const fp = schema.properties?.findings_provenance;
   assert.ok(fp, "findings_provenance must be a property of the schema");
-  // Type is the union ["array","null"], not a bare "array": OpenAI strict mode
+  // Nullable via anyOf: [array, null], not a bare "array": OpenAI strict mode
   // forces every property into required[], so optionality is carried by nullability.
-  // See criterion 13 for the full rationale. Assert the union admits "array" rather
-  // than pinning the exact literal, so this does not re-break on a reordering.
-  const fpTypes = Array.isArray(fp.type) ? fp.type : [fp.type];
+  // See criterion 13 for the full rationale (and #105 for why anyOf, not a type array).
+  const arrayBranch = (fp.anyOf ?? []).find((b) => b.type === "array");
   assert.ok(
-    fpTypes.includes("array"),
-    `findings_provenance.type must admit "array"; got ${JSON.stringify(fp.type)}`
+    arrayBranch,
+    `findings_provenance.anyOf must contain an "array" branch; got ${JSON.stringify(fp)}`
   );
-  const items = fp.items;
+  const items = arrayBranch.items;
   assert.ok(items, "findings_provenance.items must exist");
   const required = items.required;
   assert.ok(Array.isArray(required), "items.required must be an array");
@@ -324,10 +323,12 @@ await record("criterion 12: buildCritiqueOutputSchema exposes findings_provenanc
     assert.ok(requiredSet.has(key), `items.required must include '${key}'`);
   }
   assert.equal(requiredSet.size, 5, "items.required must have exactly 5 members");
+  // The minLength=8 bound moved out of the schema (#105); it is enforced post-parse
+  // by extractFindingsProvenance (see critique-schema-strict.unit.mjs).
   assert.equal(
     items.properties?.quoted_text?.minLength,
-    8,
-    "quoted_text minLength must be 8"
+    undefined,
+    "quoted_text must carry no minLength in the schema (bound is enforced post-parse)"
   );
 });
 
@@ -355,12 +356,13 @@ await record("criterion 13: findings_provenance is required AND nullable (OpenAI
       "whose required[] omits any property key (400 invalid_json_schema), which disables the " +
       "entire codex judge lane"
   );
-  const t = schema.properties.findings_provenance.type;
-  const types = Array.isArray(t) ? t : [t];
+  // Nullable is expressed as anyOf: [{type:"array"}, {type:"null"}] (#105).
+  const branches = schema.properties.findings_provenance.anyOf ?? [];
+  const types = branches.map((b) => b.type);
   assert.ok(
     types.includes("array") && types.includes("null"),
-    `findings_provenance.type must admit both "array" and "null" so the field stays ` +
-      `semantically optional while satisfying strict mode; got ${JSON.stringify(t)}`
+    `findings_provenance.anyOf must admit both "array" and "null" so the field stays ` +
+      `semantically optional while satisfying strict mode; got ${JSON.stringify(schema.properties.findings_provenance)}`
   );
 });
 
@@ -383,6 +385,8 @@ await record("criterion 13b: every object in the schema lists all its properties
       for (const [k, v] of Object.entries(node.properties)) walk(v, `${path}.${k}`);
     }
     if (node.items) walk(node.items, `${path}[]`);
+    // findings_provenance is nullable via anyOf (#105): descend into its branches.
+    if (Array.isArray(node.anyOf)) node.anyOf.forEach((b, i) => walk(b, `${path}.anyOf[${i}]`));
   };
   walk(schema, "$");
   assert.deepEqual(
