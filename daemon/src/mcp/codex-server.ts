@@ -299,6 +299,17 @@ type CodexCliArgOptions = {
   linkedWorktreeCommonDir?: string | null;
 };
 
+/** Default window for the --output-schema stall watchdog (pair-programmer#105). */
+export const DEFAULT_SCHEMA_STALL_MS = 180_000;
+
+/** PP_CODEX_SCHEMA_STALL_MS override; invalid / non-positive values fall back to the default. */
+export function resolveSchemaStallMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.PP_CODEX_SCHEMA_STALL_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_SCHEMA_STALL_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_SCHEMA_STALL_MS;
+}
+
 export function buildCodexExecArgs(opts: CodexCliArgOptions): string[] {
   const cliArgs: string[] = ["exec", "--json", "--cd", opts.cwd, "--sandbox", opts.sandbox, "--model", opts.model];
   // Headless `codex exec` has no TTY to answer an approval prompt. Without an
@@ -464,6 +475,8 @@ async function codexGenerate(
     input: prompt,
     timeout_ms: args.timeout_ms,
     ...(opts.retry_on_transient === false ? { retry_on_transient: false } : {}),
+    // #105: only a --output-schema run can stall silently after turn.started.
+    ...(outputSchemaPath ? { schema_stall_ms: resolveSchemaStallMs() } : {}),
   });
 
   const parsed = parseCodexJsonl(run.stdout);

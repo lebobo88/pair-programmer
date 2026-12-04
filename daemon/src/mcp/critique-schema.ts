@@ -29,14 +29,25 @@ export function buildCritiqueOutputSchema(): JsonObject {
         enum: ["pass", "fail", "revise"],
       },
       critique_md: { type: "string" },
+      // No minItems / minimum / maximum / minLength anywhere in this schema:
+      // under `codex --output-schema` those keywords make a real-sized judge turn
+      // stall after `turn.started` with no `item.*` event (pair-programmer#105,
+      // bisected live). Every bound is enforced post-parse instead (see
+      // extractScoreEntries / extractScoreObject / extractFindingsProvenance).
       score_entries: {
         type: "array",
-        minItems: 1,
         items: {
           type: "object",
           properties: {
             dimension: { type: "string" },
-            score: { type: "number", minimum: 0, maximum: 1 },
+            // With `minimum`/`maximum` gone the schema no longer tells the model the
+            // scale; live, an unconstrained judge answered 1-5 and every entry was
+            // then dropped post-parse ("missing score"). `description` is not a
+            // bound keyword and was proven live not to stall (#105).
+            score: {
+              type: "number",
+              description: "Score as a decimal from 0 to 1 inclusive (0 = worst, 1 = best). Never use a 1-5 or 1-10 scale.",
+            },
           },
           required: ["dimension", "score"],
           additionalProperties: false,
@@ -49,20 +60,32 @@ export function buildCritiqueOutputSchema(): JsonObject {
       // invalid_json_schema and takes the entire codex judge lane offline — that
       // regression shipped once already (run_jc1UxeCMvyZR) and was caught only by a
       // live round-trip, because unit tests inspect this object without sending it.
+      //
+      // Nullability is expressed as `anyOf: [array, null]`, the strict-mode form,
+      // rather than the array-valued `type: ["array","null"]` (#105). The bisect
+      // showed the numeric/length bounds are what stall the turn; the anyOf form is
+      // kept as the documented strict-compatible nullable and also completes live.
+      // Item bounds (line >= 1, quoted_text length >= 8) are enforced post-parse in
+      // extractFindingsProvenance, not here.
       findings_provenance: {
-        type: ["array", "null"],
-        items: {
-          type: "object",
-          properties: {
-            id:           { type: "string" },
-            file:         { type: "string" },
-            line:         { type: "integer", minimum: 1 },
-            quoted_text:  { type: "string", minLength: 8 },
-            claim:        { type: "string" },
+        anyOf: [
+          {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id:           { type: "string" },
+                file:         { type: "string" },
+                line:         { type: "integer" },
+                quoted_text:  { type: "string" },
+                claim:        { type: "string" },
+              },
+              required: ["id", "file", "line", "quoted_text", "claim"],
+              additionalProperties: false,
+            },
           },
-          required: ["id", "file", "line", "quoted_text", "claim"],
-          additionalProperties: false,
-        },
+          { type: "null" },
+        ],
       },
     },
     required: ["outcome", "critique_md", "score_entries", "findings_provenance"],
@@ -170,7 +193,7 @@ function extractScoreObject(value: unknown): Record<string, number> | null {
   const out: Record<string, number> = {};
   for (const [dimension, raw] of Object.entries(record)) {
     const score = asFiniteNumber(raw);
-    if (score === null) continue;
+    if (score === null || score < 0 || score > 1) continue;
     out[dimension] = score;
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -186,7 +209,8 @@ function extractScoreEntries(value: unknown): Record<string, number> | null {
 
     const dimension = typeof record.dimension === "string" ? record.dimension.trim() : "";
     const score = asFiniteNumber(record.score);
-    if (!dimension || score === null) continue;
+    // Range [0,1] is enforced here, not in the schema (#105).
+    if (!dimension || score === null || score < 0 || score > 1) continue;
     out[dimension] = score;
   }
   return Object.keys(out).length > 0 ? out : null;
