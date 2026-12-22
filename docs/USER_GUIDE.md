@@ -1029,7 +1029,7 @@ Best-of-N runs N candidates in parallel through different vendors/models, then j
 ### How it works (the how)
 
 1. `start_best_of_stage(run_id, kind, gate_type, n)` allocates `N` git worktrees (or copy-mode dirs for non-git projects) and shuffles judge positions (Fisher-Yates, seeded for replay).
-2. Driver fans out `N` `engineer` invocations in parallel — pinned to different model IDs (e.g. `gpt-5.6-luna` + `gemini-3.8-flash-medium` + `claude-opus-5`).
+2. Driver fans out `N` `engineer` invocations in parallel — pinned to different model IDs (e.g. `gpt-5.6-luna` + `gemini-3.8-flash-medium` + `claude-opus-5-6`).
 3. Each candidate writes its artifact to its own worktree.
 4. `diff_entropy(candidate_texts[])` computes Jaccard similarity. If > 90% similar across all candidates, the result is flagged — the model already converged, which usually means `/pp:run` would have been just as good.
 5. `judge-router` runs all N artifacts against the rubric. For N≥3, optionally a second judge runs and `borda_count(rankings[])` picks the winner from combined rankings.
@@ -1542,8 +1542,8 @@ Claude generation runs on a tier ladder resolved by the driver from the tables i
 | Tier | Claude model (entrypoint) | Copilot mirror | Reachable by auto-escalation? |
 |---|---|---|---|
 | `haiku`  | `claude-haiku-4-5-20251001` | same | yes — bottom of `TIER_ORDER` |
-| `sonnet` | `claude-sonnet-5` | same | yes — middle |
-| `opus`   | `claude-opus-5` | same | yes — top of `TIER_ORDER`; `shiftTier` clamps here |
+| `sonnet` | `claude-sonnet-5-6` | same | yes — middle |
+| `opus`   | `claude-opus-5-6` | same | yes — top of `TIER_ORDER`; `shiftTier` clamps here |
 | **`fable`** | `claude-fable-5` | `claude-fable-5` | **No — capability-gated, off the ladder** |
 
 `shiftTier` walks `TIER_ORDER = [haiku, sonnet, opus]`. **Fable-5 is intentionally absent** from that array, so `shiftTier("opus", +1)` clamps at opus and can **never** auto-escalate to fable. There is no `--tier fable` CLI flag. Fable is selected only by **explicit operator config**, via one of three paths:

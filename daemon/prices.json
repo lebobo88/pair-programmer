@@ -1,6 +1,6 @@
 {
   "_comment": "Per-1M-token USD prices. User-editable. Used to compute cost_usd per attempt. Update as vendor pricing changes. Every rate below is the vendor's Standard (non-batch, non-priority) short-context rate; cost_usd does not model prompt caching, long-context surcharges, batch/flex discounts or fast-mode premiums.",
-  "_updated": "2026-10-03",
+  "_updated": "2026-12-22",
   "_sources": {
     "openai": "https://developers.openai.com/api/docs/pricing (gpt-5.1-codex-max: https://developers.openai.com/api/docs/models/gpt-5.1-codex-max)",
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -32,6 +32,8 @@
   },
   "anthropic": {
     "claude-fable-5":    { "input": 10.00, "output": 50.00 },
+    "claude-opus-5-6":   { "input": 4.00,  "output": 20.00 },
+    "claude-sonnet-5-6": { "input": 2.00,  "output": 10.00 },
     "claude-opus-5-5":   { "input": 4.00,  "output": 20.00 },
     "claude-opus-5":     { "input": 5.00,  "output": 25.00 },
     "claude-sonnet-5-5": { "input": 2.00,  "output": 10.00 },
@@ -60,6 +62,8 @@
     "gemini-2.5-pro": "CONFIRMED 2026-10-03 (Gemini API pricing). Prompts <=200K: $1.25 / $10.00; >200K: $2.50 / $15.00.",
     "gemini-2.5-flash": "CONFIRMED 2026-10-03 (Gemini API pricing). Text/image/video input $0.30 (audio $1.00) / output $2.50.",
     "claude-fable-5": "CONFIRMED 2026-10-03 (Claude pricing): $10 / $50 (5m cache write $12.50, cache hit $1).",
+    "claude-opus-5-6": "CONFIRMED 2026-12-22 (Claude pricing): $4 / $20 (cache hit $0.20).",
+    "claude-sonnet-5-6": "CONFIRMED 2026-12-22 (Claude pricing): $2 / $10 (cache hit $0.10).",
     "claude-opus-5-5": "CONFIRMED 2026-10-03 (Claude pricing): $4 / $20 (cache hit $0.20). Added because attempt rows record this id (claude-opus-5-5) and computeCost returned 0 on the miss.",
     "claude-opus-5": "CONFIRMED 2026-10-03 (Claude pricing): $5 / $25 (cache hit $0.50).",
     "claude-sonnet-5-5": "CONFIRMED 2026-10-03 (Claude pricing): $2 / $10.",
@@ -68,6 +72,6 @@
     "claude-opus-4-6": "CONFIRMED 2026-10-03 (Claude pricing): $5 / $25.",
     "claude-sonnet-4-6": "CONFIRMED 2026-10-03 (Claude pricing): $3 / $15.",
     "claude-haiku-4-5": "CONFIRMED 2026-10-03 (Claude pricing): $1 / $5. The dated id claude-haiku-4-5-20251001 (CLAUDE_TIER_MODELS.haiku) is priced identically because computeCost matches literal ids only.",
-    "_legacy_retained": "gpt-5.6-terra, gpt-5.6-sol, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.3-codex, gpt-5.1-codex-max, claude-opus-4-7, claude-opus-4-6, claude-sonnet-4-6, gemini-3.1-pro-preview are intentionally RETAINED although no longer pinned, so archived attempt rows still price correctly on /pp:replay. computeCost() looks up by literal model id and silently returns 0 on a miss — never delete a key that appears in a historical attempt row."
+    "_legacy_retained": "gpt-5.6-terra, gpt-5.6-sol, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.3-codex, gpt-5.1-codex-max, claude-opus-4-7, claude-opus-4-6, claude-sonnet-4-6, claude-opus-5-5, claude-opus-5, claude-sonnet-5-5, claude-sonnet-5, gemini-3.1-pro-preview are intentionally RETAINED although no longer pinned, so archived attempt rows still price correctly on /pp:replay. computeCost() looks up by literal model id and silently returns 0 on a miss — never delete a key that appears in a historical attempt row."
   }
 }

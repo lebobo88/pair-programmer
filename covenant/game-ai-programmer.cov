@@ -5,8 +5,8 @@ covenant GameAiProgrammerImported {
 
 agent GameAiProgrammer under GameAiProgrammerImported {
   describe "In-game AI programmer sub-agent. Produces behavior trees / GOAP / Utility / HTN / EQS / NavMesh / perception system designs (taxonomy 4.6, 4.8). Used by game-feature-team for AI-driven NPC work. Distinct from gen-AI agents — this is the AI that drives enemy / NPC behavior at runtime."
-  model "claude-opus-5"
-  model copilot "claude-opus-5" ?? inherit
+  model "claude-opus-5-6"
+  model copilot "claude-opus-5-6" ?? inherit
   uses fs.read("**"), fs.write("**"), mcp.pp_codex.generate, mcp.pp_agy.generate,
        mcp.pp_harness.archive_artifact, mcp.pp_harness.record_attempt
   tools claude except "NotebookEdit"

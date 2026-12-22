@@ -99,7 +99,7 @@ export const meta = {
 //
 // ONE model field, not two. Verified against the subagent docs: a subagent
 // `model` accepts a full model ID as well as an alias — "use a full model ID
-// such as `claude-opus-5` or `claude-sonnet-5`. Accepts the same values as the
+// such as `claude-opus-5-6` or `claude-sonnet-5-6`. Accepts the same values as the
 // `--model` flag". So the same string can both dispatch the agent and be
 // recorded on `record_attempt`, and there is no way for the dispatched model
 // and the ledgered model to disagree.
@@ -108,14 +108,14 @@ export const meta = {
 // stores as `attempted_tier` for cost-by-tier analytics — so it stays its own
 // field rather than being parsed back out of the model id.
 const ROTATION = [
-  { model: 'claude-sonnet-5', tier: 'sonnet', seed: 'primary' },
-  { model: 'claude-opus-5', tier: 'opus', seed: 'primary' },
-  { model: 'claude-sonnet-5', tier: 'sonnet', seed: 'devils-advocate' },
-  { model: 'claude-opus-5', tier: 'opus', seed: 'terse-diff' },
-  { model: 'claude-sonnet-5', tier: 'sonnet', seed: 'failing-test-first' },
-  { model: 'claude-opus-5', tier: 'opus', seed: 'devils-advocate' },
-  { model: 'claude-sonnet-5', tier: 'sonnet', seed: 'terse-diff' },
-  { model: 'claude-opus-5', tier: 'opus', seed: 'failing-test-first' },
+  { model: 'claude-sonnet-5-6', tier: 'sonnet', seed: 'primary' },
+  { model: 'claude-opus-5-6', tier: 'opus', seed: 'primary' },
+  { model: 'claude-sonnet-5-6', tier: 'sonnet', seed: 'devils-advocate' },
+  { model: 'claude-opus-5-6', tier: 'opus', seed: 'terse-diff' },
+  { model: 'claude-sonnet-5-6', tier: 'sonnet', seed: 'failing-test-first' },
+  { model: 'claude-opus-5-6', tier: 'opus', seed: 'devils-advocate' },
+  { model: 'claude-sonnet-5-6', tier: 'sonnet', seed: 'terse-diff' },
+  { model: 'claude-opus-5-6', tier: 'opus', seed: 'failing-test-first' },
 ]
 
 // The engineer's documented return contract (engineer.md, Path A step 7).

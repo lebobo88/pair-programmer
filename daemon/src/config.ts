@@ -126,8 +126,8 @@ export const DEFAULT_MODELS = {
  * Keep in sync with `daemon/prices.json` when model ids change.
  */
 export const CLAUDE_TIER_MODELS = {
-  opus:   "claude-opus-5",
-  sonnet: "claude-sonnet-5",
+  opus:   "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku:  "claude-haiku-4-5-20251001",
   // Fable-5: capability-gated, NEVER reached by automatic shiftTier escalation.
   // Selected only via explicit operator config:
@@ -149,8 +149,8 @@ export const CLAUDE_TIER_MODELS = {
  * reintroduced by editing one map rather than re-plumbing every call site.
  */
 export const COPILOT_CLAUDE_TIER_MODELS = {
-  opus:   "claude-opus-5",
-  sonnet: "claude-sonnet-5",
+  opus:   "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku:  "claude-haiku-4-5-20251001",
   // Fable-5: capability-gated. See CLAUDE_TIER_MODELS comment above.
   fable:  "claude-fable-5",
