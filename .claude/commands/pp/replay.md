@@ -17,7 +17,7 @@ Parse $ARGUMENTS as `run_id`.
    - Profile snapshot summary (including `model_tier_policy` if set)
    - **CLI flags** (verbatim — empty if none captured)
    - Taxonomy mapping (sections produced, missability owed)
-   - Stages tree (kind | gate_type | status | attempts → verdicts). For each attempt, include `attempted_tier` next to `model_id` (e.g. `claude-sonnet-5 (sonnet)`).
+   - Stages tree (kind | gate_type | status | attempts → verdicts). For each attempt, include `attempted_tier` next to `model_id` (e.g. `claude-sonnet-5-6 (sonnet)`).
    - **Tier resolution** — if `tier_resolution` is non-null, render the per-stage trace so the user can see which override layer set each tier. Highlight any retry escalations.
    - **Judge resolution** — if `judge_decisions.json` was found, render its `per_stage[]` as `stage | judge_agent | resolved vendor/model@effort | source | reason | trace | verdict outcome | cross_vendor`. Highlight any row with `source != "default"` and any `pin_mismatch: true`. Also show the recorded `allowed_critique_models` so the user can see which ids were legal at the time of the run.
    - Artifacts (kind | path | sha256[..12])

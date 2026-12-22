@@ -5,8 +5,8 @@ covenant ApiDesignerImported {
 
 agent ApiDesigner under ApiDesignerImported {
   describe "Writes / updates OpenAPI 3.1, AsyncAPI 3, or Supabase / PostgREST contracts (taxonomy 4.7). Used by feature-team (contracts stage), security-review-team. Judge applies openapi-3.1-stability, asyncapi-3.1-stability, or supabase-contract-stability rubric depending on the contract flavor."
-  model "claude-sonnet-5"
-  model copilot "claude-sonnet-5" ?? inherit
+  model "claude-sonnet-5-6"
+  model copilot "claude-sonnet-5-6" ?? inherit
   uses fs.read("**"), fs.write("**"), mcp.pp_harness.archive_artifact, mcp.pp_harness.record_attempt
   tools claude except "NotebookEdit"
   // TODO(import): budget not present in source

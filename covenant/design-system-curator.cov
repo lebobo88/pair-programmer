@@ -5,8 +5,8 @@ covenant DesignSystemCuratorImported {
 
 agent DesignSystemCurator under DesignSystemCuratorImported {
   describe "Curates design tokens (color/type/space/radius/motion), component specs (props/states/a11y/content slots), and component-preview artifacts (taxonomy 4.4 + 4.7). Uses design-token-extract when a real token/theme source exists and design-polish-review as a self-check before archiving. Used by design-system-team."
-  model "claude-sonnet-5"
-  model copilot "claude-sonnet-5" ?? inherit
+  model "claude-sonnet-5-6"
+  model copilot "claude-sonnet-5-6" ?? inherit
   uses fs.read("**"), fs.write("**"), harness("Skill"), mcp.pp_harness.archive_artifact,
        mcp.pp_harness.record_attempt
   tools claude except "NotebookEdit"
