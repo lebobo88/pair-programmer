@@ -3,7 +3,7 @@
 name = "covenant"
 
 [models.claude]
-ids = ["claude-haiku-4-5-20251001", "claude-opus-5", "claude-sonnet-5"]
+ids = ["claude-haiku-4-5-20251001", "claude-opus-5-6", "claude-sonnet-5-6"]
 
 [models.copilot]
-ids = ["claude-haiku-4-5-20251001", "claude-opus-5", "claude-sonnet-5", "gpt-5.4"]
+ids = ["claude-haiku-4-5-20251001", "claude-opus-5-6", "claude-sonnet-5-6", "gpt-5.4"]

@@ -472,8 +472,8 @@ Claude generation runs on a tier ladder resolved by the driver
 | Tier | Claude model (entrypoint) | Reach |
 |---|---|---|
 | haiku  | `claude-haiku-4-5-20251001` | bottom of `TIER_ORDER` ladder |
-| sonnet | `claude-sonnet-5` | middle of ladder |
-| opus   | `claude-opus-5` | top of `TIER_ORDER`; `shiftTier` clamps here |
+| sonnet | `claude-sonnet-5-6` | middle of ladder |
+| opus   | `claude-opus-5-6` | top of `TIER_ORDER`; `shiftTier` clamps here |
 | **fable** | `claude-fable-5` | **capability-gated** — off the auto-escalation ladder |
 
 **Fable-5** is never reached by automatic `shiftTier` escalation. It is selected

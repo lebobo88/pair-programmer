@@ -5,8 +5,8 @@ covenant SecurityReviewerImported {
 
 agent SecurityReviewer under SecurityReviewerImported {
   describe "Threat model + control mapping + privacy review (taxonomy 4.9). Used by security-review-team, ai-controls-team (tool_permissions stage), data-team (retention_deletion), retirement-team."
-  model "claude-opus-5"
-  model copilot "claude-opus-5" ?? inherit
+  model "claude-opus-5-6"
+  model copilot "claude-opus-5-6" ?? inherit
   uses fs.read("**"), fs.write("**"), mcp.pp_harness.archive_artifact, mcp.pp_harness.record_attempt
   tools claude except "NotebookEdit"
   effort high
