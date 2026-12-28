@@ -208,6 +208,22 @@ copilot --agent pair-programmer-orchestrator
 
 Installs as a Copilot CLI plugin for the current user. Re-run after `git pull` (Copilot caches plugin contents). See [`docs/INSTALL.md`](docs/INSTALL.md) for details.
 
+### Option D: Claude Code plugin
+
+`.claude-plugin/plugin.json` packages the agents, the `/pp:*` commands, the skills and `hooks/hooks.json` as a Claude Code plugin. The hooks run `daemon/dist/index.js` from the plugin root, so build the daemon first (see [Build](#build)).
+
+```bash
+claude --plugin-dir /path/to/pair-programmer
+```
+
+**Use this or the user-scope install (Option A), not both.** With the plugin alongside an existing `~/.claude/commands/pp` symlink, commands may show twice.
+
+**Why the plugin is named `pp`.** Claude Code namespaces plugin commands as `/<plugin-name>:<command>`, so `pp` keeps the `/pp:*` commands operators already use through the `~/.claude/commands/pp` symlink. `pair-programmer` would rename every command. The root `plugin.json` is the Copilot manifest, which belongs to a separate system with its own namespace. The `forge` commands are listed file by file and therefore appear as `/pp:<basename>` too (for example `/pp:summon`), so `pp` and `forge` command files must not share a basename.
+
+**MCP servers are intentionally not declared** in the plugin manifest: the `pp_*` servers come from the Hydra gateway or the project `.mcp.json`. Known limitation: because this repository is also the plugin root, Claude Code (checked with 2.1.358) still auto-loads the root `.mcp.json` as plugin MCP servers. Its `daemon/dist/index.js` argument is a relative path.
+
+`.claude/settings.json` remains the project-scope mirror of the hooks. It is git-ignored and rendered from `.claude/settings.template.json`. `hooks/hooks.json` carries 26 command hooks; the current template registers additional hooks that the plugin does not include.
+
 ---
 
 ## Project Layout
