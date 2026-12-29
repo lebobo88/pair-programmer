@@ -86,5 +86,22 @@
     "./.claude/skills/rubric-application",
     "./.claude/skills/taxonomy-adherence"
   ],
-  "hooks": "./hooks/hooks.json"
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": {
+    "pp_harness": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp"]
+    },
+    "pp_codex": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp-codex"]
+    },
+    "pp_agy": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp-agy"]
+    }
+  }
 }

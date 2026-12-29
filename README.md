@@ -220,9 +220,11 @@ claude --plugin-dir /path/to/pair-programmer
 
 **Why the plugin is named `pp`.** Claude Code namespaces plugin commands as `/<plugin-name>:<command>`, so `pp` keeps the `/pp:*` commands operators already use through the `~/.claude/commands/pp` symlink. `pair-programmer` would rename every command. The root `plugin.json` is the Copilot manifest, which belongs to a separate system with its own namespace. The `forge` commands are listed file by file and therefore appear as `/pp:<basename>` too (for example `/pp:summon`), so `pp` and `forge` command files must not share a basename.
 
-**MCP servers are intentionally not declared** in the plugin manifest: the `pp_*` servers come from the Hydra gateway or the project `.mcp.json`. Known limitation: because this repository is also the plugin root, Claude Code (checked with 2.1.358) still auto-loads the root `.mcp.json` as plugin MCP servers. Its `daemon/dist/index.js` argument is a relative path.
+**MCP servers.** The plugin ships `pp_harness`, `pp_codex` and `pp_agy`, declared in the manifest with commands resolved from the plugin root (`${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js`). The root `.mcp.json` declares the same three for project scope using `${CLAUDE_PLUGIN_ROOT:-.}`. The manifest entries are needed because Claude Code (checked with 2.1.358) also auto-loads that file for the plugin, but resolves the `:-.` form to `.`; the same-named manifest entries replace it. Keep the two lists in step. Hydra sessions also get pp through the Hydra gateway, so running both may duplicate servers (tracked in Hydra#273).
 
-`.claude/settings.json` remains the project-scope mirror of the hooks. It is git-ignored and rendered from `.claude/settings.template.json`. `hooks/hooks.json` carries 26 command hooks; the current template registers additional hooks that the plugin does not include.
+**Hooks.** The tracked project-scope source is `.claude/settings.template.json` (`.claude/settings.json` is a git-ignored rendering of it). `hooks/hooks.json` mirrors the template's `command` and `mcp_tool` hooks, changing only the daemon path.
+
+**Known limitation.** Claude Code names a plugin's own servers `plugin:pp:<server>` and their tools `mcp__plugin_pp_<server>__<tool>`. The mirrored `mcp_tool` hooks (`server: "pp_harness"`) and `mcp__pp_*` matchers still use the project-scope names, so do not expect them to act on the plugin's own servers. They need a server registered under the plain name, for example from the project `.mcp.json`.
 
 ---
 
