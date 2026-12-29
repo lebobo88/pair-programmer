@@ -1,11 +1,11 @@
 {
-  "_comment": "Project-scoped MCP servers. Claude Code launches these with cwd=<project root>, so the relative path resolves correctly after `cd daemon && npm install && npm run build`.",
+  "_comment": "Project-scoped MCP servers. CLAUDE_PLUGIN_ROOT is unset in project scope, so ${CLAUDE_PLUGIN_ROOT:-.} falls back to '.', the project root Claude Code launches from. Claude Code does not substitute the plugin root into the ':-' form, so .claude-plugin/plugin.json redeclares these servers with ${CLAUDE_PLUGIN_ROOT}; keep the two lists in step. Build first: `cd daemon && npm install && npm run build`.",
   "mcpServers": {
     "pp_harness": {
       "type": "stdio",
       "command": "node",
       "args": [
-        "daemon/dist/index.js",
+        "${CLAUDE_PLUGIN_ROOT:-.}/daemon/dist/index.js",
         "mcp"
       ]
     },
@@ -13,7 +13,7 @@
       "type": "stdio",
       "command": "node",
       "args": [
-        "daemon/dist/index.js",
+        "${CLAUDE_PLUGIN_ROOT:-.}/daemon/dist/index.js",
         "mcp-codex"
       ]
     },
@@ -21,7 +21,7 @@
       "type": "stdio",
       "command": "node",
       "args": [
-        "daemon/dist/index.js",
+        "${CLAUDE_PLUGIN_ROOT:-.}/daemon/dist/index.js",
         "mcp-agy"
       ]
     }

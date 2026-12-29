@@ -26,6 +26,15 @@ import { loadProjectProfile } from "../orchestrator/profiles.js";
 import { evaluateGate, type GateType, type Profile } from "../orchestrator/gates.js";
 import { agyEnabled } from "../config.js";
 import { evaluateShellSafety } from "./bash-safety.js";
+import {
+  normalizePpToolName,
+  ppVendorOf,
+  PP_ARCHIVE_ARTIFACT,
+  PP_RECORD_VERDICT,
+  PP_FINALIZE_RUN,
+  PP_START_STAGE,
+  PP_CODEX_GENERATE,
+} from "./tool-name.js";
 import { recallProjectContext, recallByQuery, listPriorCritiques } from "../ecosystem/eights-writes.js";
 import { computeCost } from "../util/prices.js";
 import {
@@ -585,8 +594,9 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-vendor-matrix": async (input) => {
       const tool = input.tool_name ?? "";
-      if (!/pp_(codex|agy)/.test(tool)) return reply(true);
-      const report = (await doctor()) as {
+      const vendor = ppVendorOf(tool);
+      if (!vendor) return reply(true);
+      const report =(await doctor()) as {
         vendors_configured?: Record<string, boolean>;
         cross_vendor_ready?: boolean;
         cli_probe_timeouts?: string[];
@@ -594,8 +604,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       const v = report.vendors_configured ?? {};
       const codexClassification = classifyCliProbeResult("codex", v.openai ? "configured" : null, report.cli_probe_timeouts);
       const agyClassification = classifyCliProbeResult("agy", v.google ? "configured" : null, report.cli_probe_timeouts);
-      const wantsCodex = /pp_codex/.test(tool);
-      const wantsAgy = /pp_agy/.test(tool);
+      const wantsCodex = vendor === "codex";
+      const wantsAgy = vendor === "agy";
 
       // 1. Direct vendor presence — block if the requested vendor is missing.
       // A CLI that merely exceeded its probe budget (cli_probe_timeouts) is
@@ -661,7 +671,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-sandbox-policy": (input) => {
       const tool = input.tool_name ?? "";
-      if (!/pp_codex.*generate/.test(tool)) return reply(true);
+      if (normalizePpToolName(tool) !== PP_CODEX_GENERATE) return reply(true);
       const sandbox = (input.tool_input?.sandbox ?? "read-only") as string;
 
       // Block danger-full-access unconditionally unless explicitly allowed.
@@ -695,7 +705,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-no-secrets": (input) => {
       const tool = input.tool_name ?? "";
-      const isWrite = /^(Edit|Write|MultiEdit|mcp__pp_harness__archive_artifact)$/.test(tool);
+      const name = normalizePpToolName(tool);
+      const isWrite = /^(Edit|Write|MultiEdit)$/.test(name) || name === PP_ARCHIVE_ARTIFACT;
       if (!isWrite) return reply(true);
       const content = (input.tool_input?.content
         ?? input.tool_input?.new_string
@@ -753,7 +764,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-rfc2119-language": (input) => {
       const tool = input.tool_name ?? "";
-      if (!/^(Write|Edit|mcp__pp_harness__archive_artifact)$/.test(tool)) return reply(true);
+      const name = normalizePpToolName(tool);
+      if (!/^(Write|Edit)$/.test(name) && name !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const path = (input.tool_input?.file_path ?? input.tool_input?.path ?? input.tool_input?.relative_path ?? "") as string;
       const content = (input.tool_input?.content ?? input.tool_input?.new_string ?? input.tool_input?.bytes ?? "") as string;
       if (!content || content.length < 200) return reply(true);
@@ -787,7 +799,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     "eights-recall-stage": async (input) => {
       if (!input.cwd) return reply(true);
       const tool = input.tool_name ?? "";
-      if (!tool.endsWith("__start_stage")) return reply(true);
+      if (normalizePpToolName(tool) !== PP_START_STAGE) return reply(true);
       const stageKind =
         typeof input.tool_input?.kind === "string" ? (input.tool_input.kind as string) : null;
       if (!stageKind) return reply(true);
@@ -814,7 +826,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
   PostToolUse: {
     "cost-tally": (input) => {
       const tool = input.tool_name ?? "";
-      if (!/pp_(codex|agy)/.test(tool)) return reply(true);
+      const vendor = ppVendorOf(tool);
+      if (!vendor) return reply(true);
       const resp = input.tool_response as
         | { direct_cli?: boolean; tokens_in?: number; tokens_out?: number; cost_usd?: number; model?: string; wall_ms?: number }
         | undefined;
@@ -858,7 +871,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // `direct_cli` calls (audit trail only) — it has no `tallyBudgets`
       // call and this comment is not asserting it needs one.
       try {
-        const producer = /pp_codex/.test(tool) ? "codex" : "agy";
+        const producer = vendor;
         const projectPath = input.cwd;
         const runId = activeRunForProject(projectPath);
         const tokensIn = resp?.tokens_in ?? 0;
@@ -922,13 +935,14 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // `direct_cli` marker (the wrappers set this when the daemon detects
       // no in-flight stage). Without that marker, no-op.
       const tool = input.tool_name ?? "";
-      if (!/pp_(codex|agy)/.test(tool)) return reply(true);
+      const vendor = ppVendorOf(tool);
+      if (!vendor) return reply(true);
       const resp = input.tool_response as
         | { direct_cli?: boolean; tokens_in?: number; tokens_out?: number; cost_usd?: number; model?: string; wall_ms?: number }
         | undefined;
       if (!resp?.direct_cli) return reply(true);
       try {
-        const producer = /pp_codex/.test(tool) ? "codex" : "agy";
+        const producer = vendor;
         const stageId = `direct_${nanoid(8)}`;
         // Synthesize a stub stage if no run is active; this preserves an audit trail
         // without requiring the user to start a run first.
@@ -973,7 +987,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "taxonomy-coverage-update": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__archive_artifact") return reply(true);
+      if (normalizePpToolName(tool) !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const section = (input.tool_input?.taxonomy_section ?? "") as string;
       if (section) console.log(`[pp] taxonomy section ${section} +1 artifact`);
       reply(true);
@@ -984,7 +998,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // the file was edited between the daemon's write and our read,
       // which is suspicious — surface it for /pp:doctor to investigate.
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__archive_artifact") return reply(true);
+      if (normalizePpToolName(tool) !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const resp = input.tool_response as { absolute_path?: string; sha256?: string; status?: string } | undefined;
       if (!resp?.absolute_path || !resp.sha256 || resp.status !== "ok") return reply(true);
       try {
@@ -1006,7 +1020,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "loop-ceiling-tally": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__record_verdict") return reply(true);
+      if (normalizePpToolName(tool) !== PP_RECORD_VERDICT) return reply(true);
       const stageId = (input.tool_input?.attempt_id ?? "") as string;
       try {
         const row = db()
@@ -1026,7 +1040,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "verdict-rubric-coverage": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__record_verdict") return reply(true);
+      if (normalizePpToolName(tool) !== PP_RECORD_VERDICT) return reply(true);
       const score = (input.tool_input?.score_json ?? null) as Record<string, number> | null;
       if (score && Object.keys(score).length < 3) {
         console.log(`[pp] WARNING: verdict has only ${Object.keys(score).length} rubric dimension(s). Judge may have skipped scoring.`);
@@ -1039,7 +1053,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // this hook is a defense-in-depth: if the run is `complete` and no
       // master_plan_patches row exists for this run, fold the artifacts in.
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__finalize_run") return reply(true);
+      if (normalizePpToolName(tool) !== PP_FINALIZE_RUN) return reply(true);
       const args = (input.tool_input ?? {}) as { run_id?: string; status?: string };
       const runId = args.run_id;
       if (!runId) return reply(true);
@@ -1086,9 +1100,10 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
   PostToolUseFailure: {
     "record-execution-failure": (input) => {
       const tool = input.tool_name ?? "";
-      if (!/pp_(codex|agy)/.test(tool)) return reply(true);
+      const vendor = ppVendorOf(tool);
+      if (!vendor) return reply(true);
       try {
-        const producer = /pp_codex/.test(tool) ? "codex" : "agy";
+        const producer = vendor;
         const resp = input.tool_response as
           | { tokens_in?: number; tokens_out?: number; cost_usd?: number; wall_ms?: number; failure_archive_path?: string; error?: string; model?: string }
           | undefined;
