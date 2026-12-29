@@ -16,32 +16,12 @@ import {
   FIXTURES, FORMS, MIXED, shared, suffix, db, distImport, scratch, now,
   seedRun, projectDir, runHook, runAll, denied, defineBranchTests,
 } from "./fixtures/pp-tool-name-harness.mjs";
+import { PP_GROUPS, handlerId } from "../../scripts/lib/pp-tool-name-tables.mjs";
 
 const ROOT = join(FIXTURES, "..", "..", "..");
 const { normalizePpToolName } = await distImport("hooks", "tool-name.js");
 
 // ── matchers ────────────────────────────────────────────────────────────────
-
-const WILDCARD = { kind: "wildcard", targets: [["pp_codex", "critique"], ["pp_codex", "generate"], ["pp_agy", "critique"], ["pp_agy", "generate"]] };
-const exact = (tool, server = "pp_harness") => ({ kind: "exact", targets: [[server, tool]] });
-const mixed = (builtins) => ({ kind: "mixed", targets: [["pp_harness", "archive_artifact"]], builtins });
-
-// Every pp matcher group, keyed by the handler it wires.
-const PP_GROUPS = {
-  "PreToolUse/enforce-vendor-matrix": WILDCARD,
-  "PreToolUse/enforce-sandbox-policy": exact("generate", "pp_codex"),
-  "PreToolUse/enforce-no-secrets": mixed(["Edit", "Write", "MultiEdit"]),
-  "PreToolUse/enforce-rfc2119-language": mixed(["Write", "Edit"]),
-  "PreToolUse/eights_recall_stage": exact("start_stage"),
-  "PostToolUse/cost_tally": WILDCARD,
-  "PostToolUse/record_attempt": WILDCARD,
-  "PostToolUse/taxonomy_coverage_update": exact("archive_artifact"),
-  "PostToolUse/hash_artifact": exact("archive_artifact"),
-  "PostToolUse/loop_ceiling_tally": exact("record_verdict"),
-  "PostToolUse/verdict_rubric_coverage": exact("record_verdict"),
-  "PostToolUse/update_master_plan": exact("finalize_run"),
-  "PostToolUseFailure/record_execution_failure": WILDCARD,
-};
 
 const OTHER_MATCHERS = [
   "Bash|PowerShell",
@@ -49,11 +29,6 @@ const OTHER_MATCHERS = [
   "Edit|Write|MultiEdit",
   "CONSTITUTION.md",
 ];
-
-function handlerId(event, hook) {
-  if (hook.type === "mcp_tool") return `${event}/${hook.tool.replace(`hook_${event}_`, "")}`;
-  return `${event}/${hook.command.split(/\s+/).at(-1)}`;
-}
 
 function matcherGroups(...path) {
   const { hooks } = JSON.parse(readFileSync(join(ROOT, ...path), "utf8"));
