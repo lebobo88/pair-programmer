@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validate, gitTrackedFiles } from "../../scripts/validate-claude-plugin.mjs";
 
@@ -230,11 +230,21 @@ test("git lister: a tracked extra agent is a b2 finding, an untracked one is not
 
 // ── live: claude plugin validate ────────────────────────────────────────────
 
-/** CLAUDE_BIN is run only when it names an existing file by a local absolute path. */
-function claudeBinGate(bin) {
+/**
+ * Why `bin` is not a fully qualified local path on `platform`, or null. On
+ * win32 only a drive letter qualifies: "/x" and "\x" are on the current drive.
+ */
+function claudeBinPathProblem(bin, platform = process.platform) {
   if (!bin) return "CLAUDE_BIN is not set";
   if (/^[\\/]{2}/.test(bin)) return "CLAUDE_BIN is a UNC or device path";
-  if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(bin)) return "CLAUDE_BIN is not a fully qualified path";
+  const qualified = platform === "win32" ? /^[A-Za-z]:[\\/]/.test(bin) : posix.isAbsolute(bin);
+  return qualified ? null : "CLAUDE_BIN is not a fully qualified path";
+}
+
+/** CLAUDE_BIN is run only when it names an existing file by such a path. */
+function claudeBinGate(bin, platform = process.platform) {
+  const problem = claudeBinPathProblem(bin, platform);
+  if (problem) return problem;
   try {
     return statSync(bin).isFile() ? null : "CLAUDE_BIN is not a regular file";
   } catch {
@@ -242,13 +252,30 @@ function claudeBinGate(bin) {
   }
 }
 
-test("CLAUDE_BIN gate", () => {
-  for (const bin of [undefined, ""]) assert.match(claudeBinGate(bin), /not set/);
-  for (const bin of ["\\\\host\\share\\claude.exe", "//host/share/claude", "\\\\?\\C:\\claude.exe", "\\\\.\\NUL"]) {
-    assert.match(claudeBinGate(bin), /UNC or device/, bin);
+test("CLAUDE_BIN gate: win32 needs a drive letter", () => {
+  for (const bin of [
+    "/tools/claude.exe", "\\tools\\claude.exe", "C:tools\\claude.exe", "C:claude.exe", "claude", "claude.exe", "./claude",
+  ]) {
+    assert.match(String(claudeBinGate(bin, "win32")), /fully qualified/, bin);
   }
-  for (const bin of ["claude", "claude.exe", "./claude", "C:claude.exe", "\\claude.exe"]) {
-    assert.match(claudeBinGate(bin), /fully qualified/, bin);
+  for (const bin of ["C:\\x\\claude.exe", "C:/x/claude.exe"]) {
+    assert.equal(claudeBinPathProblem(bin, "win32"), null, bin);
+  }
+});
+
+test("CLAUDE_BIN gate: posix needs an absolute path", () => {
+  assert.equal(claudeBinPathProblem("/usr/bin/claude", "linux"), null);
+  for (const bin of ["claude", "./claude", "usr/bin/claude", "C:\\x\\claude.exe"]) {
+    assert.match(String(claudeBinGate(bin, "linux")), /fully qualified/, bin);
+  }
+});
+
+test("CLAUDE_BIN gate: unset, UNC, device and non-file paths", () => {
+  for (const platform of ["win32", "linux"]) {
+    for (const bin of [undefined, ""]) assert.match(claudeBinGate(bin, platform), /not set/);
+    for (const bin of ["\\\\host\\share\\claude.exe", "//host/share/claude", "\\\\?\\C:\\claude.exe", "\\\\.\\NUL"]) {
+      assert.match(claudeBinGate(bin, platform), /UNC or device/, bin);
+    }
   }
   assert.match(claudeBinGate(join(scratch, "absent")), /does not exist/);
   assert.match(claudeBinGate(scratch), /regular file/);
