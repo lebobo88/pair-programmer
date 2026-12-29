@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setIsolatedProcessEnv, isolatedChildEnv } from "./isolated-env.mjs";
+import { FORMS, shared, suffix, MIXED } from "../../../scripts/lib/pp-tool-name-tables.mjs";
 
 export const FIXTURES = dirname(fileURLToPath(import.meta.url));
 const DIST = join(FIXTURES, "..", "..", "dist");
@@ -20,24 +21,7 @@ export const distImport = (...p) => import(pathToFileURL(join(DIST, ...p)).href)
 export const { db } = await distImport("db", "database.js");
 const { runHookInProcess } = await distImport("hooks", "dispatcher.js");
 
-export const FORMS = [
-  "mcp__",
-  "mcp__plugin_pp_",
-  "mcp__hydra_gateway__",
-  "mcp__plugin_hydra_hydra_gateway__",
-  "mcp__plugin_a-b_9_hydra_gateway__",
-];
-
-export const shared = (server, tool) => [
-  `mcp__plugin__hydra_gateway__${server}__${tool}`,
-  `mcp__plugin_foo_${server}__${tool}`,
-  `xmcp__${server}__${tool}`,
-  `mcp__${server}x__${tool}`,
-  `mcp__evil_hydra_gateway__${server}__${tool}`,
-];
-export const suffix = (server, tool) =>
-  FORMS.flatMap((form) => [`${form}${server}__${tool}X`, `${form}${server}__${tool}_x`]);
-export const MIXED = ["Editor", "EditX"];
+export { FORMS, shared, suffix, MIXED };
 
 export const scratch = mkdtempSync(join(tmpdir(), "pp-tool-name-files-"));
 export const now = new Date().toISOString();
