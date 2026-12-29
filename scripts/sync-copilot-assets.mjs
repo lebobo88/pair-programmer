@@ -376,15 +376,58 @@ function pruneEmptySkillDirs(skillsDir) {
   }
 }
 
-function mapHookMatcher(rawMatcher = "") {
-  const mapped = [];
-  for (const token of rawMatcher.split("|").map((part) => part.trim()).filter(Boolean)) {
-    if (/^Bash$/i.test(token)) mapped.push("bash");
-    else if (/^PowerShell$/i.test(token)) mapped.push("powershell");
-    else if (/^(Edit|MultiEdit|NotebookEdit)$/i.test(token)) mapped.push("edit");
-    else if (/^Write$/i.test(token)) mapped.push("create");
-    else mapped.push(token);
+// The prefix group the template's anchored pp matchers carry: direct, pp plugin,
+// Hydra gateway and plugin-shipped gateway (pair-programmer#90). Copilot sees
+// only the direct form, so the whole group maps back to a plain `mcp__`.
+const PP_PREFIX_GROUP =
+  "mcp__(?:plugin_pp_|hydra_gateway__|plugin_[A-Za-z0-9][A-Za-z0-9_-]*_hydra_gateway__)?";
+const PP_PREFIX_MARK = "\u0000";
+const PP_EXACT_TOOL = /^\u0000((?:pp_harness|pp_codex|pp_agy)__[a-z_]+)$/;
+const PP_ANY_TOOL = /^\u0000(?:\(\?:([a-z_|]+)\)|([a-z_]+))__\[A-Za-z0-9_\]\+$/;
+const PP_SERVERS = new Set(["pp_harness", "pp_codex", "pp_agy"]);
+
+function mapBuiltinMatcher(token) {
+  if (/^Bash$/i.test(token)) return "bash";
+  if (/^PowerShell$/i.test(token)) return "powershell";
+  if (/^(Edit|MultiEdit|NotebookEdit)$/i.test(token)) return "edit";
+  if (/^Write$/i.test(token)) return "create";
+  return token;
+}
+
+/**
+ * Translate one `^...$` template matcher. Its `|` characters belong to groups,
+ * so it is parsed by shape, and any shape not listed here throws: a guessed
+ * translation would silently stop a Copilot hook from firing.
+ */
+function mapAnchoredMatcher(rawMatcher) {
+  const refuse = () => {
+    throw new Error(`[sync-copilot-assets] cannot translate anchored hook matcher: ${rawMatcher}`);
+  };
+  if (!rawMatcher.endsWith("$")) refuse();
+  const body = rawMatcher.slice(1, -1).split(PP_PREFIX_GROUP).join(PP_PREFIX_MARK);
+
+  // Every tool of one or more servers.
+  const anyTool = PP_ANY_TOOL.exec(body);
+  if (anyTool) {
+    const servers = (anyTool[1] ?? anyTool[2]).split("|");
+    if (!servers.every((server) => PP_SERVERS.has(server))) refuse();
+    return servers.map((server) => `mcp__${server}__.*`);
   }
+
+  // One pp tool, alone or listed beside built-in tools.
+  const group = /^\(\?:(.*)\)$/.exec(body);
+  return (group ? group[1].split("|") : [body]).map((alternative) => {
+    const exact = PP_EXACT_TOOL.exec(alternative);
+    if (exact) return `mcp__${exact[1]}`;
+    if (!group || !/^[A-Za-z]+$/.test(alternative)) refuse();
+    return mapBuiltinMatcher(alternative);
+  });
+}
+
+function mapHookMatcher(rawMatcher = "") {
+  const mapped = rawMatcher.startsWith("^")
+    ? mapAnchoredMatcher(rawMatcher)
+    : rawMatcher.split("|").map((part) => part.trim()).filter(Boolean).map(mapBuiltinMatcher);
   return [...new Set(mapped)].join("|");
 }
 
@@ -925,6 +968,7 @@ export {
   isDirectInvocation,
   enumerateSkillSources,
   normalizeHooks,
+  mapHookMatcher,
   writeMirrorSafely,
   syncMirrorEntry,
   // Exported for the same reason as syncMirrorEntry: the guard's scaffold

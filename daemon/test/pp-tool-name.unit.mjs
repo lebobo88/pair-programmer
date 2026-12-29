@@ -2,49 +2,23 @@
  * pp-tool-name.unit.mjs (pair-programmer#90)
  *
  * A pp tool reaches a hook under four names (direct, pp plugin, Hydra gateway,
- * plugin-shipped gateway). This holds the settings matchers and the dispatcher
- * branches to exactly those four.
+ * plugin-shipped gateway). This holds the settings matchers, the normalizer and
+ * the dispatcher's literal comparisons to exactly those four. The checks that
+ * used to be unanchored are in pp-tool-name-checks.unit.mjs.
  *
- * ANTI-STALL: self-contained. Temp ledger, no daemon. Each branch runs on the
- * transport production uses for it: PreToolUse gates as CLI subprocesses,
- * PostToolUse handlers in-process (mcp_tool).
+ * ANTI-STALL: self-contained. Temp ledger, no daemon.
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { setIsolatedProcessEnv, isolatedChildEnv } from "./fixtures/isolated-env.mjs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  FIXTURES, FORMS, MIXED, shared, suffix, db, distImport, scratch, now,
+  seedRun, projectDir, runHook, runAll, denied, defineBranchTests,
+} from "./fixtures/pp-tool-name-harness.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..", "..");
-const DIST = join(HERE, "..", "dist");
-const { ppHome, ppDbPath } = setIsolatedProcessEnv({ prefix: "pp-tool-name-" });
-const distImport = (...p) => import(pathToFileURL(join(DIST, ...p)).href);
+const ROOT = join(FIXTURES, "..", "..", "..");
 const { normalizePpToolName } = await distImport("hooks", "tool-name.js");
-const { db } = await distImport("db", "database.js");
-const { runHookInProcess } = await distImport("hooks", "dispatcher.js");
-
-const FORMS = [
-  "mcp__",
-  "mcp__plugin_pp_",
-  "mcp__hydra_gateway__",
-  "mcp__plugin_hydra_hydra_gateway__",
-  "mcp__plugin_a-b_9_hydra_gateway__",
-];
-
-const shared = (server, tool) => [
-  `mcp__plugin__hydra_gateway__${server}__${tool}`,
-  `mcp__plugin_foo_${server}__${tool}`,
-  `xmcp__${server}__${tool}`,
-  `mcp__${server}x__${tool}`,
-  `mcp__evil_hydra_gateway__${server}__${tool}`,
-];
-const suffix = (server, tool) =>
-  FORMS.flatMap((form) => [`${form}${server}__${tool}X`, `${form}${server}__${tool}_x`]);
-const MIXED = ["Editor", "EditX"];
 
 // ── matchers ────────────────────────────────────────────────────────────────
 
@@ -150,24 +124,6 @@ test("normalizePpToolName maps the four forms and leaves everything else alone",
 
 // ── dispatcher branches ─────────────────────────────────────────────────────
 
-const scratch = mkdtempSync(join(tmpdir(), "pp-tool-name-files-"));
-const now = new Date().toISOString();
-let seq = 0;
-
-function seedRun(projectPath, status) {
-  const id = `run_tn_${++seq}`;
-  db()
-    .prepare(`INSERT INTO runs(id, project_path, request_text, mode, status, started_at) VALUES (?, ?, 'x', 'single', ?, ?)`)
-    .run(id, projectPath, status, now);
-  return id;
-}
-
-function projectDir() {
-  const dir = join(scratch, `p${++seq}`);
-  mkdirSync(dir);
-  return dir;
-}
-
 const activeProject = projectDir();
 const activeRun = seedRun(activeProject, "running");
 db()
@@ -185,121 +141,49 @@ for (let i = 0; i < 6; i++) {
 const artifact = join(scratch, "artifact.md");
 writeFileSync(artifact, "body");
 
-function runHook(event, name, payload) {
-  const { env } = isolatedChildEnv({ ppHome, ppDbPath });
-  delete env.PP_ALLOW_AD_HOC;
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      process.execPath,
-      [join(DIST, "index.js"), "hook", event, name],
-      { env, encoding: "utf8", timeout: 60_000 },
-      (err, stdout, stderr) => (err ? reject(err) : resolve({ stdout, stderr })),
-    );
-    child.stdin.end(JSON.stringify(payload));
-  });
-}
-
-async function runInProcess(event, name, payload) {
-  const out = { stdout: "", stderr: "" };
-  const { log, error } = console;
-  console.log = (...args) => { out.stdout += `${args.join(" ")}\n`; };
-  console.error = (...args) => { out.stderr += `${args.join(" ")}\n`; };
-  try {
-    const result = await runHookInProcess(event, name, payload);
-    // A crashed or ineligible handler must not read as "took the non-pp path".
-    assert.notEqual(result.pp_hook_ok, false, JSON.stringify(result));
-    return out;
-  } finally {
-    Object.assign(console, { log, error });
-  }
-}
-
-// PreToolUse starts one process per call, so bound how many run at once; the
-// in-process transport captures console and must run one at a time.
-async function runAll(event, names, fn) {
-  const width = event === "PreToolUse" ? 4 : 1;
-  const results = [];
-  for (let i = 0; i < names.length; i += width) {
-    results.push(...await Promise.all(names.slice(i, i + width).map(fn)));
-  }
-  return results;
-}
-
-const denied = ({ stdout }) => stdout.includes('"permissionDecision":"deny"');
-
 const fakeKey = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
 const prose = "lorem ipsum ".repeat(30);
 
-// One entry per formerly literal comparison. `fired` reports whether the hook
-// took its pp branch (a deny for the gates, an observable message otherwise).
+const writeGate = (name, payload) => ({
+  event: "PreToolUse", name, tool: "archive_artifact", payload, fired: denied,
+  lookalikes: (server, tool) => [...suffix(server, tool), ...MIXED],
+});
+const literal = (name, tool, payload, fired) => ({
+  event: "PostToolUse", name, tool, payload, fired, lookalikes: suffix,
+});
+
+// One entry per formerly literal comparison.
 const BRANCHES = [
-  {
-    event: "PreToolUse", name: "enforce-no-secrets", tool: "archive_artifact", writeRegex: true,
-    payload: () => ({ tool_input: { content: `key = ${fakeKey}` } }),
-    fired: denied,
-  },
-  {
-    event: "PreToolUse", name: "enforce-rfc2119-language", tool: "archive_artifact", writeRegex: true,
-    payload: () => ({ cwd: activeProject, tool_input: { relative_path: "docs/spec.md", content: prose } }),
-    fired: denied,
-  },
-  {
-    event: "PostToolUse", name: "taxonomy-coverage-update", tool: "archive_artifact",
-    payload: () => ({ tool_input: { taxonomy_section: "4.3" } }),
-    fired: (r) => r.stdout.includes("taxonomy section 4.3 +1"),
-  },
-  {
-    event: "PostToolUse", name: "hash-artifact", tool: "archive_artifact",
-    payload: () => ({ tool_response: { absolute_path: artifact, sha256: "0".repeat(64), status: "ok" } }),
-    fired: (r) => r.stderr.includes("sha mismatch"),
-  },
-  {
-    event: "PostToolUse", name: "loop-ceiling-tally", tool: "record_verdict",
-    payload: () => ({ tool_input: { attempt_id: "att_tn" } }),
-    fired: (r) => r.stdout.includes("LOOP CEILING REACHED"),
-  },
-  {
-    event: "PostToolUse", name: "verdict-rubric-coverage", tool: "record_verdict",
-    payload: () => ({ tool_input: { score_json: { only: 1 } } }),
-    fired: (r) => r.stdout.includes("verdict has only 1 rubric"),
-  },
-  {
-    event: "PostToolUse", name: "update-master-plan", tool: "finalize_run",
-    // A fresh completed run per call: the backstop patches a run only once.
-    payload: () => {
+  writeGate("enforce-no-secrets", () => ({ tool_input: { content: `key = ${fakeKey}` } })),
+  writeGate("enforce-rfc2119-language",
+    () => ({ cwd: activeProject, tool_input: { relative_path: "docs/spec.md", content: prose } })),
+  literal("taxonomy-coverage-update", "archive_artifact",
+    () => ({ tool_input: { taxonomy_section: "4.3" } }),
+    (r) => r.stdout.includes("taxonomy section 4.3 +1")),
+  literal("hash-artifact", "archive_artifact",
+    () => ({ tool_response: { absolute_path: artifact, sha256: "0".repeat(64), status: "ok" } }),
+    (r) => r.stderr.includes("sha mismatch")),
+  literal("loop-ceiling-tally", "record_verdict",
+    () => ({ tool_input: { attempt_id: "att_tn" } }),
+    (r) => r.stdout.includes("LOOP CEILING REACHED")),
+  literal("verdict-rubric-coverage", "record_verdict",
+    () => ({ tool_input: { score_json: { only: 1 } } }),
+    (r) => r.stdout.includes("verdict has only 1 rubric")),
+  // A fresh completed run per call: the backstop patches a run only once.
+  literal("update-master-plan", "finalize_run",
+    () => {
       const dir = projectDir();
       return { cwd: dir, tool_input: { run_id: seedRun(dir, "complete") } };
     },
-    fired: (r) => r.stdout.includes("master-plan backstop patched"),
-  },
+    (r) => r.stdout.includes("master-plan backstop patched")),
 ];
 
 describe("dispatcher branches", () => {
-  for (const branch of BRANCHES) {
-    const run = branch.event === "PreToolUse" ? runHook : runInProcess;
-    const fires = async (toolName) =>
-      branch.fired(await run(branch.event, branch.name, { ...branch.payload(), tool_name: toolName }));
-
-    test(`${branch.name}: all four forms take the branch`, async () => {
-      const names = FORMS.map((form) => `${form}pp_harness__${branch.tool}`);
-      const results = await runAll(branch.event, names, fires);
-      assert.deepStrictEqual(results, names.map(() => true), names.join(", "));
-    });
-
-    test(`${branch.name}: lookalikes take the non-pp path`, async () => {
-      const names = [
-        ...shared("pp_harness", branch.tool),
-        ...suffix("pp_harness", branch.tool),
-        ...(branch.writeRegex ? MIXED : []),
-      ];
-      const results = await runAll(branch.event, names, fires);
-      assert.deepStrictEqual(names.filter((_, i) => results[i]), []);
-    });
-  }
+  for (const branch of BRANCHES) defineBranchTests(branch);
 
   for (const name of ["enforce-no-secrets", "enforce-rfc2119-language"]) {
     test(`${name}: all four forms are allowed where the direct form is`, async () => {
-      const results = await runAll("PreToolUse", FORMS, (form) =>
+      const results = await runAll(runHook, FORMS, (form) =>
         runHook("PreToolUse", name, {
           tool_name: `${form}pp_harness__archive_artifact`,
           cwd: activeProject,
