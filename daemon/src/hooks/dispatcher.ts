@@ -26,6 +26,7 @@ import { loadProjectProfile } from "../orchestrator/profiles.js";
 import { evaluateGate, type GateType, type Profile } from "../orchestrator/gates.js";
 import { agyEnabled } from "../config.js";
 import { evaluateShellSafety } from "./bash-safety.js";
+import { normalizePpToolName, PP_ARCHIVE_ARTIFACT, PP_RECORD_VERDICT, PP_FINALIZE_RUN } from "./tool-name.js";
 import { recallProjectContext, recallByQuery, listPriorCritiques } from "../ecosystem/eights-writes.js";
 import { computeCost } from "../util/prices.js";
 import {
@@ -695,7 +696,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-no-secrets": (input) => {
       const tool = input.tool_name ?? "";
-      const isWrite = /^(Edit|Write|MultiEdit|mcp__pp_harness__archive_artifact)$/.test(tool);
+      const name = normalizePpToolName(tool);
+      const isWrite = /^(Edit|Write|MultiEdit)$/.test(name) || name === PP_ARCHIVE_ARTIFACT;
       if (!isWrite) return reply(true);
       const content = (input.tool_input?.content
         ?? input.tool_input?.new_string
@@ -753,7 +755,8 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "enforce-rfc2119-language": (input) => {
       const tool = input.tool_name ?? "";
-      if (!/^(Write|Edit|mcp__pp_harness__archive_artifact)$/.test(tool)) return reply(true);
+      const name = normalizePpToolName(tool);
+      if (!/^(Write|Edit)$/.test(name) && name !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const path = (input.tool_input?.file_path ?? input.tool_input?.path ?? input.tool_input?.relative_path ?? "") as string;
       const content = (input.tool_input?.content ?? input.tool_input?.new_string ?? input.tool_input?.bytes ?? "") as string;
       if (!content || content.length < 200) return reply(true);
@@ -973,7 +976,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "taxonomy-coverage-update": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__archive_artifact") return reply(true);
+      if (normalizePpToolName(tool) !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const section = (input.tool_input?.taxonomy_section ?? "") as string;
       if (section) console.log(`[pp] taxonomy section ${section} +1 artifact`);
       reply(true);
@@ -984,7 +987,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // the file was edited between the daemon's write and our read,
       // which is suspicious — surface it for /pp:doctor to investigate.
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__archive_artifact") return reply(true);
+      if (normalizePpToolName(tool) !== PP_ARCHIVE_ARTIFACT) return reply(true);
       const resp = input.tool_response as { absolute_path?: string; sha256?: string; status?: string } | undefined;
       if (!resp?.absolute_path || !resp.sha256 || resp.status !== "ok") return reply(true);
       try {
@@ -1006,7 +1009,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "loop-ceiling-tally": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__record_verdict") return reply(true);
+      if (normalizePpToolName(tool) !== PP_RECORD_VERDICT) return reply(true);
       const stageId = (input.tool_input?.attempt_id ?? "") as string;
       try {
         const row = db()
@@ -1026,7 +1029,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
     },
     "verdict-rubric-coverage": (input) => {
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__record_verdict") return reply(true);
+      if (normalizePpToolName(tool) !== PP_RECORD_VERDICT) return reply(true);
       const score = (input.tool_input?.score_json ?? null) as Record<string, number> | null;
       if (score && Object.keys(score).length < 3) {
         console.log(`[pp] WARNING: verdict has only ${Object.keys(score).length} rubric dimension(s). Judge may have skipped scoring.`);
@@ -1039,7 +1042,7 @@ const HANDLERS: Record<string, Record<string, (input: HookInput) => Promise<void
       // this hook is a defense-in-depth: if the run is `complete` and no
       // master_plan_patches row exists for this run, fold the artifacts in.
       const tool = input.tool_name ?? "";
-      if (tool !== "mcp__pp_harness__finalize_run") return reply(true);
+      if (normalizePpToolName(tool) !== PP_FINALIZE_RUN) return reply(true);
       const args = (input.tool_input ?? {}) as { run_id?: string; status?: string };
       const runId = args.run_id;
       if (!runId) return reply(true);
