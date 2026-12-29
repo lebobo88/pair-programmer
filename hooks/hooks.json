@@ -39,68 +39,68 @@
       },
       {
         "matcher": "mcp__pp_harness__start_stage",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PreToolUse_eights_recall_stage", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "permission_mode": "${permission_mode}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PreToolUse_eights_recall_stage", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "permission_mode": "${permission_mode}" } }]
       }
     ],
     "PostToolUse": [
       {
         "matcher": "mcp__pp_codex__.*|mcp__pp_agy__.*",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_cost_tally", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_cost_tally", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_codex__.*|mcp__pp_agy__.*",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_record_attempt", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_record_attempt", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_harness__archive_artifact",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_taxonomy_coverage_update", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_taxonomy_coverage_update", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_harness__archive_artifact",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_hash_artifact", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_hash_artifact", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_harness__record_verdict",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_loop_ceiling_tally", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_loop_ceiling_tally", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_harness__record_verdict",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_verdict_rubric_coverage", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_verdict_rubric_coverage", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       },
       {
         "matcher": "mcp__pp_harness__finalize_run",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUse_update_master_plan", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUse_update_master_plan", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }]
       }
     ],
     "PostToolUseFailure": [
       {
         "matcher": "mcp__pp_codex__.*|mcp__pp_agy__.*",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostToolUseFailure_record_execution_failure", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}", "reason": "${reason}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostToolUseFailure_record_execution_failure", "input": { "tool_name": "${tool_name}", "tool_input": "${tool_input}", "tool_response": "${tool_response}", "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}", "reason": "${reason}" } }]
       }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_StopFailure_surface_api_killed_run", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "reason": "${reason}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_StopFailure_surface_api_killed_run", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}", "reason": "${reason}" } }] }
     ],
     "FileChanged": [
       {
         "matcher": "CONSTITUTION.md",
-        "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_FileChanged_constitution_drift_detect", "input": { "file_path": "${file_path}", "cwd": "${cwd}", "session_id": "${session_id}" } }]
+        "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_FileChanged_constitution_drift_detect", "input": { "file_path": "${file_path}", "cwd": "${cwd}", "session_id": "${session_id}" } }]
       }
     ],
     "PreCompact": [
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PreCompact_run_context_save", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PreCompact_run_context_save", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
     ],
     "PostCompact": [
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_PostCompact_run_context_reinject", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_PostCompact_run_context_reinject", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js\" hook SessionEnd session-orphan-sweep", "timeout": 20 }] }
     ],
     "SubagentStart": [
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_SubagentStart_subagent_dispatch_record", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_SubagentStart_subagent_dispatch_record", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }] }
     ],
     "SubagentStop": [
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_SubagentStop_subagent_stop_observe", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_SubagentStop_subagent_stop_observe", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "agent_id": "${agent_id}", "agent_type": "${agent_type}", "prompt_id": "${prompt_id}" } }] }
     ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js\" hook UserPromptSubmit taxonomy-nudge", "timeout": 20 }] },
@@ -112,7 +112,7 @@
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js\" hook Stop decision-log-required", "timeout": 30 }] },
-      { "hooks": [{ "type": "mcp_tool", "server": "pp_harness", "tool": "hook_Stop_summary_format_check", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
+      { "hooks": [{ "type": "mcp_tool", "server": "plugin:pp:pp_harness", "tool": "hook_Stop_summary_format_check", "input": { "cwd": "${cwd}", "session_id": "${session_id}", "transcript_path": "${transcript_path}" } }] }
     ]
   }
 }

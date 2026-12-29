@@ -222,9 +222,9 @@ claude --plugin-dir /path/to/pair-programmer
 
 **MCP servers.** The plugin ships `pp_harness`, `pp_codex` and `pp_agy`, declared in the manifest with commands resolved from the plugin root (`${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js`). The root `.mcp.json` declares the same three for project scope using `${CLAUDE_PLUGIN_ROOT:-.}`. The manifest entries are needed because Claude Code (checked with 2.1.358) also auto-loads that file for the plugin, but resolves the `:-.` form to `.`; the same-named manifest entries replace it. Keep the two lists in step. Hydra sessions also get pp through the Hydra gateway, so running both may duplicate servers (tracked in Hydra#273).
 
-**Hooks.** The tracked project-scope source is `.claude/settings.template.json` (`.claude/settings.json` is a git-ignored rendering of it). `hooks/hooks.json` mirrors the template's `command` and `mcp_tool` hooks, changing only the daemon path.
+**Hooks.** The tracked project-scope source is `.claude/settings.template.json` (`.claude/settings.json` is a git-ignored rendering of it). `hooks/hooks.json` mirrors the template's `command` and `mcp_tool` hooks, changing only the daemon path and the `mcp_tool` server name: a plugin's own server is addressed as `plugin:pp:pp_harness` ([hooks reference, "MCP tool hook fields"](https://code.claude.com/docs/en/hooks)).
 
-**Known limitation.** Claude Code names a plugin's own servers `plugin:pp:<server>` and their tools `mcp__plugin_pp_<server>__<tool>`. The mirrored `mcp_tool` hooks (`server: "pp_harness"`) and `mcp__pp_*` matchers still use the project-scope names, so do not expect them to act on the plugin's own servers. They need a server registered under the plain name, for example from the project `.mcp.json`.
+**Known limitation.** Claude Code names the plugin's MCP tools `mcp__plugin_pp_<server>__<tool>`. The mirrored `mcp__pp_*` matchers, and the daemon's own tool-name checks, still use the project-scope names. Hooks with such a matcher (9 of the 16 `mcp_tool` hooks, plus some `command` hooks) therefore do not fire for the plugin's own tools.
 
 ---
 
