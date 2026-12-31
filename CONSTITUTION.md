@@ -87,8 +87,13 @@ corresponding new test file triggers a constitution-guard advisory.
 Codex (`pp_codex`, `gpt-6.1-sol` at medium reasoning effort). The escalated
 Codex lane, selectable only by an explicit `escalate` request, is `gpt-6-astra`
 at medium reasoning effort. The Antigravity (agy) judge is
-`gemini-3.8-flash-medium` for both default and `escalate` requests; agy has no
-separate escalated model. Every pinned judge lane runs at medium reasoning
+`gemini-4-hydrogen-medium` for both default and `escalate` requests; agy has no
+separate escalated model. The agy lane must never serve an Anthropic model (any
+id containing `claude`, `opus` or `sonnet`), because it is the cross-vendor lane
+for Claude-generated code. The concrete pinned id is maintained in
+`daemon/src/config.ts` (`JUDGE_MODEL_POLICY.agy`) and checked by `/pp:doctor`
+against the agy CLI's live model list; this article fixes the policy, not the
+id. Every pinned judge lane runs at medium reasoning
 effort; any other effort is a JUDGE-1a override. Antigravity (agy) joins for Borda
 scoring when N ≥ 3 whenever agy is enabled; when agy is disabled
 (`PP_DISABLE_AGY=1`) the second Borda judge is the other eligible cross-vendor
