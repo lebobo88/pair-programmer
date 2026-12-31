@@ -628,7 +628,7 @@ it("AC-H9: budgetStatus('failed:run:<id>') is strictly greater than 0 after a pr
     tool_name: "mcp__pp_agy__critique",
     cwd: project,
     session_id: freshId("sess"),
-    tool_response: { error: "rate limited", tokens_in: 10_000, tokens_out: 5_000, model: "gemini-3.8-flash-medium" },
+    tool_response: { error: "rate limited", tokens_in: 10_000, tokens_out: 5_000, model: "gemini-4-hydrogen-medium" },
   });
   assert.equal(res.status, 0);
 

@@ -1,14 +1,17 @@
 /**
  * agy (Antigravity CLI) model-id canonicalization.
  *
- * The CLI serves EFFORT-SUFFIXED model ids (`gemini-3.8-flash-medium`). Two
- * facts, probed directly against agy 1.1.24 on 2026-09-02, shape this module:
+ * The CLI serves EFFORT-SUFFIXED model ids (`gemini-4-hydrogen-medium`). Two
+ * facts, probed directly against agy 1.6.7 on 2026-12-31, shape this module:
  *
- *  1. Passing a suffixed id together with `--effort` is an ERROR
- *     ("conflicts with --effort"). Passing a BARE family with `--effort` works.
+ *  1. Passing a suffixed id together with a DIFFERENT `--effort` is an ERROR
+ *     ("conflicts with --effort").
  *  2. An unknown OR retired id is rejected outright (exit 1, status ERROR,
  *     "invalid model selection"). There is no silent fallback to a CLI
  *     default, so a bad id fails loudly rather than mispricing the ledger.
+ *
+ * The CLI also serves Claude models. agy is the cross-vendor lane for
+ * Claude-generated code, so those are refused here whatever the allow-list says.
  *
  * Rather than teach every call site when `--effort` is legal, this resolver
  * collapses (model?, reasoning_effort?) into ONE canonical suffixed id drawn
@@ -47,7 +50,7 @@ const SUFFIXES: readonly JudgeReasoningEffort[] = ["low", "medium", "high", "xhi
 /**
  * Split an effort-suffixed model id into its family and effort.
  * Returns null when the id carries no recognized effort suffix — that includes
- * a bare family (`gemini-3.7-flash`) and a retired non-effort suffix
+ * a bare family (`gemini-4-hydrogen`) and a retired non-effort suffix
  * (`gemini-3.1-pro-preview`).
  */
 export function splitAgyModelId(id: string): { family: string; effort: JudgeReasoningEffort } | null {
@@ -73,6 +76,14 @@ function allowListMessage(): string {
 }
 
 /**
+ * True for any Anthropic model id or display label (the CLI accepts both).
+ * These can never judge or generate on the agy lane.
+ */
+export function isForbiddenAgyModel(id: string): boolean {
+  return /claude|opus|sonnet/i.test(id);
+}
+
+/**
  * Canonicalize a caller's (model, reasoning_effort) pair into a single served,
  * effort-suffixed agy model id. Throws with an operator-readable message rather
  * than guessing — a wrong guess would be recorded in the ledger as provenance.
@@ -83,6 +94,13 @@ export function resolveAgyInvocation(opts: {
 }): AgyInvocation {
   const rawModel = opts.model?.trim();
   const rawEffort = opts.reasoning_effort?.trim();
+
+  if (rawModel !== undefined && isForbiddenAgyModel(rawModel)) {
+    throw new Error(
+      `agy model "${rawModel}" is forbidden: agy is the cross-vendor lane and never ` +
+        `runs a Claude model. ${allowListMessage()}`,
+    );
+  }
 
   let effort: JudgeReasoningEffort | undefined;
   if (rawEffort !== undefined && rawEffort !== "") {
