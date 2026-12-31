@@ -58,8 +58,8 @@ const { agyCritique } = await import(
 // this file loudly; a self-referential assertion could never do that.
 // CONSTITUTION.md Article V as amended 2026-10-03 (SHA 27ae414d): agy has NO
 // separate escalated model — `escalate` resolves to the default pin, at medium.
-const EXPECTED_AGY_PIN = "gemini-3.8-flash-medium";
-const EXPECTED_AGY_ESCALATED_PIN = "gemini-3.8-flash-medium";
+const EXPECTED_AGY_PIN = "gemini-4-hydrogen-medium";
+const EXPECTED_AGY_ESCALATED_PIN = "gemini-4-hydrogen-medium";
 const EXPECTED_AGY_ESCALATED_EFFORT = "medium";
 
 let passed = 0;

@@ -1096,7 +1096,7 @@ export function recordVerdict(input: RecordVerdictInput): RecordVerdictOutput {
   // only because agy had a single pinned judge id, making generator==judge
   // unavoidable for agy-on-agy stages. It stays gone after the 2026-10-03
   // Article V amendment collapsed agy's escalated lane onto the default
-  // (gemini-3.8-flash-medium): agy generation is deprecated (Path A only), and
+  // (gemini-4-hydrogen-medium): agy generation is deprecated (Path A only), and
   // an agy-on-agy stage can still be judged by another allow-listed agy id via
   // a recorded JUDGE-1a override. Identical generator and judge model ids are
   // an unprovable self-judge for agy exactly as for every other producer. Producers are compared after

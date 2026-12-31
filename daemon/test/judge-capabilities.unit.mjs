@@ -119,7 +119,10 @@ test("agy is conditional_cross_vendor, not degenerate, and the note says so", ()
     CAPS.agy.allowed_critique_models.length >= 8,
     "agy serves at least eight critique-eligible ids",
   );
-  assert.match(CAPS.agy.notes, /eight/i, "the note names the eight served ids");
+  assert.ok(
+    CAPS.agy.notes.includes(`serves ${CAPS.agy.allowed_critique_models.length} critique-eligible ids`),
+    "the note states how many ids are served",
+  );
   assert.match(CAPS.agy.notes, /record_verdict/, "the note names the record_verdict rejection");
   assert.doesNotMatch(CAPS.agy.notes, /hard-pinned/, "the stale hard-pin claim is gone");
 });

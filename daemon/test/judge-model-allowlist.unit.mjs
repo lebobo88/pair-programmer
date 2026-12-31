@@ -5,9 +5,8 @@
 //      the matching judge_model_source (default for the default pin,
 //      escalated for the escalated pin, cli + reason for the rest).
 //   2. Same for JUDGE_MODEL_POLICY.agy.allowed_models.
-//   3. The historical gemini-3.7-flash-medium pin is still recordable via the
-//      cli override channel (it stayed on the allow-list precisely so E2-1-era
-//      rows and a deliberate rollback remain expressible).
+//   3. Retired gemini-3.x pins (the CLI no longer serves them) and Claude ids
+//      are refused on the agy lane, even with an override reason.
 //   4. A bogus id is rejected per producer.
 //   5. judge_producer="gemini" (the legacy alias) cannot record an arbitrary
 //      model — it is held to agy's allow-list via normalizeProducer.
@@ -22,7 +21,7 @@
 //
 // DE-HARDCODING: allow-listed ids are read from ../dist/config.js. The only
 // retained literals are ids that must always be REJECTED (bogus) and the
-// historical 3.7 id, which is asserted BY NAME on purpose — deriving it would
+// retired ids, which are asserted BY NAME on purpose — deriving them would
 // make criterion 3 tautological.
 
 import { strict as assert } from "node:assert";
@@ -46,7 +45,7 @@ const runs = await import(pathToFileURL(join(DIST, "orchestrator", "runs.js")).h
 const { db } = await import(pathToFileURL(join(DIST, "db", "database.js")).href);
 
 const GENERATOR_MODEL = CLAUDE_TIER_MODELS.sonnet;
-const HISTORICAL_AGY_PIN = "gemini-3.7-flash-medium";
+const RETIRED_AGY_PINS = ["gemini-3.8-flash-medium", "gemini-3.7-flash-medium"];
 const REASON = "operator pinned this judge for the J4 allow-list regression test";
 const CRITIQUE =
   "Reviewed the diff against the rubric. All dimensions scored; no fabricated " +
@@ -123,30 +122,43 @@ for (const [producer, policy] of [["codex", JUDGE_MODEL_POLICY.codex], ["agy", J
   }
 }
 
-// ─── 3. Historical agy pin remains recordable ────────────────────────────
+// ─── 3. Retired agy pins are no longer recordable (pp#104) ──────────────
 
-it(`${HISTORICAL_AGY_PIN} is still on the agy allow-list`, () => {
-  assert.ok(
-    JUDGE_MODEL_POLICY.agy.allowed_models.includes(HISTORICAL_AGY_PIN),
-    "the E2-1-era agy pin must stay expressible so historical rows and a rollback are recordable",
-  );
-});
+for (const retired of RETIRED_AGY_PINS) {
+  const attemptId = await newAttempt();
+  it(`recordVerdict rejects the retired agy pin ${retired} even with source=cli + reason`, () => {
+    assert.throws(
+      () => runs.recordVerdict({
+        attempt_id: attemptId,
+        judge_producer: "agy",
+        judge_model_id: retired,
+        outcome: "pass",
+        critique_md: CRITIQUE,
+        score_json: { correctness: 0.9 },
+        judge_model_source: "cli",
+        judge_override_reason: REASON,
+      }),
+      /allow/i,
+    );
+  });
+}
 
 {
   const attemptId = await newAttempt();
-  it(`recordVerdict accepts the historical ${HISTORICAL_AGY_PIN} via source=cli + reason`, () => {
-    const v = runs.recordVerdict({
-      attempt_id: attemptId,
-      judge_producer: "agy",
-      judge_model_id: HISTORICAL_AGY_PIN,
-      outcome: "pass",
-      critique_md: CRITIQUE,
-      score_json: { correctness: 0.9 },
-      judge_model_source: "cli",
-      judge_override_reason: REASON,
-    });
-    assert.ok(v.verdict_id);
-    assert.equal(v.judge_model_source, "cli");
+  it("recordVerdict rejects a Claude judge id on the agy lane (pp#104)", () => {
+    assert.throws(
+      () => runs.recordVerdict({
+        attempt_id: attemptId,
+        judge_producer: "agy",
+        judge_model_id: "claude-opus-5-5-medium",
+        outcome: "pass",
+        critique_md: CRITIQUE,
+        score_json: { correctness: 0.9 },
+        judge_model_source: "cli",
+        judge_override_reason: REASON,
+      }),
+      /allow/i,
+    );
   });
 }
 
@@ -278,7 +290,7 @@ for (const [producer, bogus] of [["codex", "gpt-5-bogus"], ["agy", "gemini-9.9-i
 
 {
   // The collapsed escalated lane must NOT become a self-judge loophole: an agy
-  // generator on gemini-3.8-flash-medium judged by agy via `escalate` lands on
+  // generator on gemini-4-hydrogen-medium judged by agy via `escalate` lands on
   // the same id and the same-model guard refuses it.
   const attemptId = await newAttempt("agy", JUDGE_MODEL_POLICY.agy.default.model);
   it("agy escalated judge on the generator's own id is refused (same-model guard)", () => {

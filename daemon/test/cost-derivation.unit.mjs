@@ -182,7 +182,7 @@ it("AC-H41/D4: computeCost returns a finite, non-NaN number for every model-id-s
   // fails loudly here instead of being silently absorbed.
   assert.deepEqual(
     rejected.slice().sort(),
-    ["_legacy_retained", "gemini-3.7-flash-*", "gemini-3.8-flash-*"].slice().sort(),
+    ["_legacy_retained", "gemini-3.7-flash-*", "gemini-3.8-flash-*", "gemini-4-carbon-*", "gemini-4-hydrogen-*", "gemini-4-neon-*", "gemini-helium-*"].slice().sort(),
     `the model-id-shaped filter must reject EXACTLY the wildcard/prose keys, got rejected=[${rejected.join(", ")}]`,
   );
   for (const modelId of modelIdShaped) {
@@ -334,7 +334,7 @@ it("AC-H44 mutation-equivalent: replaying the SAME cost-tally call (same session
   const promptId = freshId("p-replay");
   const payload = {
     hook_event_name: "PostToolUse", tool_name: "mcp__pp_agy__critique", cwd: project, session_id: sessionId, prompt_id: promptId,
-    tool_response: { direct_cli: true, tokens_in: 1000, tokens_out: 1000, cost_usd: 0.05, model: "gemini-3.8-flash-medium" },
+    tool_response: { direct_cli: true, tokens_in: 1000, tokens_out: 1000, cost_usd: 0.05, model: "gemini-4-hydrogen-medium" },
   };
   runHookChild("PostToolUse", "cost-tally", payload);
   const afterFirst = budgetStatus(scope);

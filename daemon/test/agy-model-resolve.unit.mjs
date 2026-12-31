@@ -37,15 +37,15 @@ const PP_ROOT = join(SUITE_DIR, ".pair-programmer");
 mkdirSync(PP_ROOT, { recursive: true });
 process.env.PP_HOME = SUITE_DIR;
 
-// An operator prices.json that PREDATES the 3.8 pin: it has the 3.7 lane but
-// none of the 3.8 ids. prices() must fill the gap in memory from the bundle.
+// An operator prices.json that PREDATES the Hydrogen pin: it has one Neon row but
+// no Hydrogen ids. prices() must fill the gap in memory from the bundle.
 writeFileSync(
   join(PP_ROOT, "prices.json"),
   JSON.stringify(
     {
-      _comment: "test fixture — deliberately missing the gemini-3.8-* lane",
+      _comment: "test fixture — deliberately missing the gemini-4-hydrogen-* lane",
       google: {
-        "gemini-3.7-flash-medium": { input: 1.0, output: 3.0 },
+        "gemini-4-neon-medium": { input: 1.0, output: 3.0 },
       },
       openai: {
         "gpt-5.6-terra": { input: 999.0, output: 999.0 },
@@ -64,8 +64,8 @@ const { JUDGE_MODEL_POLICY, DEFAULT_MODELS, resolveJudgeSelection, judgePolicyFo
 const { resolveAgyInvocation, splitAgyModelId } = await importDist("mcp/agy-model.js");
 
 // Tripwire literals — intentionally NOT derived.
-const EXPECTED_AGY_PIN = "gemini-3.8-flash-medium";
-const EXPECTED_AGY_ESCALATED = "gemini-3.8-flash-medium"; // Article V 2026-10-03: no separate agy escalation
+const EXPECTED_AGY_PIN = "gemini-4-hydrogen-medium";
+const EXPECTED_AGY_ESCALATED = "gemini-4-hydrogen-medium"; // Article V 2026-10-03: no separate agy escalation
 
 let passed = 0;
 let failed = 0;
@@ -106,19 +106,19 @@ it("DEFAULT_MODELS critique entries are derived from JUDGE_MODEL_POLICY", () => 
 // ─── 1. splitAgyModelId ──────────────────────────────────────────────────
 
 it("splitAgyModelId splits a served suffixed id", () => {
-  assert.deepEqual(splitAgyModelId("gemini-3.8-flash-medium"), {
-    family: "gemini-3.8-flash",
+  assert.deepEqual(splitAgyModelId("gemini-4-hydrogen-medium"), {
+    family: "gemini-4-hydrogen",
     effort: "medium",
   });
-  assert.deepEqual(splitAgyModelId("gemini-3.1-pro-high"), {
-    family: "gemini-3.1-pro",
+  assert.deepEqual(splitAgyModelId("gemini-helium-high"), {
+    family: "gemini-helium",
     effort: "high",
   });
 });
 
 it("splitAgyModelId returns null for a bare family and for a non-effort suffix", () => {
-  assert.equal(splitAgyModelId("gemini-3.8-flash"), null);
-  assert.equal(splitAgyModelId("gemini-3.1-pro"), null);
+  assert.equal(splitAgyModelId("gemini-4-hydrogen"), null);
+  assert.equal(splitAgyModelId("gemini-helium"), null);
   // The E2-1 retired id: "preview" is not an effort.
   assert.equal(splitAgyModelId("gemini-3.1-pro-preview"), null);
 });
@@ -134,38 +134,38 @@ const ACCEPT_CASES = [
   },
   {
     label: "suffixed id alone → that id, effort from the suffix",
-    input: { model: "gemini-3.7-flash-low" },
-    model_id: "gemini-3.7-flash-low",
+    input: { model: "gemini-4-neon-low" },
+    model_id: "gemini-4-neon-low",
     effort: "low",
   },
   {
     label: "suffixed id + matching effort → accepted",
-    input: { model: "gemini-3.8-flash-high", reasoning_effort: "high" },
-    model_id: "gemini-3.8-flash-high",
+    input: { model: "gemini-4-hydrogen-high", reasoning_effort: "high" },
+    model_id: "gemini-4-hydrogen-high",
     effort: "high",
   },
   {
     label: "bare family + effort → <family>-<effort>",
-    input: { model: "gemini-3.7-flash", reasoning_effort: "high" },
-    model_id: "gemini-3.7-flash-high",
+    input: { model: "gemini-4-neon", reasoning_effort: "high" },
+    model_id: "gemini-4-neon-high",
     effort: "high",
   },
   {
-    label: "bare pro family + low → gemini-3.1-pro-low",
-    input: { model: "gemini-3.1-pro", reasoning_effort: "low" },
-    model_id: "gemini-3.1-pro-low",
+    label: "bare carbon family + low → gemini-4-carbon-low",
+    input: { model: "gemini-4-carbon", reasoning_effort: "low" },
+    model_id: "gemini-4-carbon-low",
     effort: "low",
   },
   {
-    label: "bare flash family alone → <family>-medium",
-    input: { model: "gemini-3.8-flash" },
-    model_id: "gemini-3.8-flash-medium",
+    label: "bare family alone → <family>-medium",
+    input: { model: "gemini-4-hydrogen" },
+    model_id: "gemini-4-hydrogen-medium",
     effort: "medium",
   },
   {
     label: "effort alone → default family at that effort",
     input: { reasoning_effort: "low" },
-    model_id: "gemini-3.8-flash-low",
+    model_id: "gemini-4-hydrogen-low",
     effort: "low",
   },
 ];
@@ -186,18 +186,8 @@ for (const c of ACCEPT_CASES) {
 const REJECT_CASES = [
   {
     label: "suffixed id + conflicting effort names both",
-    input: { model: "gemini-3.8-flash-medium", reasoning_effort: "high" },
-    match: /gemini-3\.8-flash-medium[\s\S]*high|high[\s\S]*gemini-3\.8-flash-medium/,
-  },
-  {
-    label: "bare pro family alone → no gemini-3.1-pro-medium is served",
-    input: { model: "gemini-3.1-pro" },
-    match: /gemini-3\.1-pro-high/,
-  },
-  {
-    label: "bare family + unserved effort lists that family's suffixes",
-    input: { model: "gemini-3.1-pro", reasoning_effort: "medium" },
-    match: /gemini-3\.1-pro-low/,
+    input: { model: "gemini-4-hydrogen-medium", reasoning_effort: "high" },
+    match: /gemini-4-hydrogen-medium[\s\S]*high|high[\s\S]*gemini-4-hydrogen-medium/,
   },
   {
     label: "retired id gemini-3.1-pro-preview is rejected",
@@ -216,7 +206,7 @@ const REJECT_CASES = [
   },
   {
     label: "xhigh is not an agy effort",
-    input: { model: "gemini-3.8-flash", reasoning_effort: "xhigh" },
+    input: { model: "gemini-4-hydrogen", reasoning_effort: "xhigh" },
     match: /allowed agy efforts/,
   },
 ];
@@ -226,6 +216,33 @@ for (const c of REJECT_CASES) {
     assert.throws(() => resolveAgyInvocation(c.input), c.match);
   });
 }
+
+// Every shipped family serves medium, so the partial-family branches are driven
+// with a temporary family that serves only high and low.
+function withPartialFamily(fn) {
+  const list = JUDGE_MODEL_POLICY.agy.allowed_models;
+  list.push("gemini-test-pro-high", "gemini-test-pro-low");
+  try {
+    fn();
+  } finally {
+    list.splice(-2, 2);
+  }
+}
+
+it("resolveAgyInvocation rejects: bare family alone when it serves no medium", () => {
+  withPartialFamily(() => {
+    assert.throws(() => resolveAgyInvocation({ model: "gemini-test-pro" }), /gemini-test-pro-high/);
+  });
+});
+
+it("resolveAgyInvocation rejects: bare family + unserved effort lists that family's suffixes", () => {
+  withPartialFamily(() => {
+    assert.throws(
+      () => resolveAgyInvocation({ model: "gemini-test-pro", reasoning_effort: "medium" }),
+      /gemini-test-pro-low/,
+    );
+  });
+});
 
 // ─── 3. resolveJudgeSelection ────────────────────────────────────────────
 
@@ -346,12 +363,12 @@ it("resolveJudgeSelection: agy canonicalizes a bare family through the agy resol
   assert.deepEqual(
     resolveJudgeSelection({
       producer: "agy",
-      model: "gemini-3.7-flash",
+      model: "gemini-4-neon",
       reasoning_effort: "high",
       override_source: "team_yaml",
-      override_reason: "deep-reasoning-team pins the 3.7 lane at high effort",
+      override_reason: "deep-reasoning-team pins the neon lane at high effort",
     }),
-    { model: "gemini-3.7-flash-high", reasoning_effort: "high", source: "team_yaml" },
+    { model: "gemini-4-neon-high", reasoning_effort: "high", source: "team_yaml" },
   );
 });
 
@@ -360,7 +377,7 @@ it("resolveJudgeSelection: agy conflicting suffix + effort throws", () => {
     () =>
       resolveJudgeSelection({
         producer: "agy",
-        model: "gemini-3.8-flash-low",
+        model: "gemini-4-hydrogen-low",
         reasoning_effort: "high",
         override_source: "hydra",
         override_reason: "envelope requested high",

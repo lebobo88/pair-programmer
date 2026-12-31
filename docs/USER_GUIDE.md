@@ -368,7 +368,7 @@ For best-of-2, the driver asks the judge for a structured rubric score per candi
 
 ### Self-bias guard
 
-When a supplementary same-vendor judge is in play, the generator and judge MUST use **different model ids** — there is no longer any exemption, the agy degenerate lane was removed in J4. `pp_codex.critique` defaults to `gpt-6.1-sol` and `pp_agy.critique` to `gemini-3.8-flash-medium`; a same-vendor read on a generator that already used the default id must run another allow-listed id (for Codex normally the escalated lane, `gpt-6-astra`; for agy, whose escalated pin equals its default since the 2026-10-03 amendment, a recorded JUDGE-1a override onto another allow-listed id), otherwise `gate_eligible_judges` routes the verdict cross-vendor. The daemon's `record_verdict` path rejects a judge model outside the producer's allow-list, a `default`/`escalated` source whose id does not match the pin, and an override source of `cli`/`team_yaml`/`hydra` without a reason of ≥ 8 characters — so a stale prompt cannot claim a model the wrapper did not actually use.
+When a supplementary same-vendor judge is in play, the generator and judge MUST use **different model ids** — there is no longer any exemption, the agy degenerate lane was removed in J4. `pp_codex.critique` defaults to `gpt-6.1-sol` and `pp_agy.critique` to `gemini-4-hydrogen-medium`; a same-vendor read on a generator that already used the default id must run another allow-listed id (for Codex normally the escalated lane, `gpt-6-astra`; for agy, whose escalated pin equals its default since the 2026-10-03 amendment, a recorded JUDGE-1a override onto another allow-listed id), otherwise `gate_eligible_judges` routes the verdict cross-vendor. The daemon's `record_verdict` path rejects a judge model outside the producer's allow-list, a `default`/`escalated` source whose id does not match the pin, and an override source of `cli`/`team_yaml`/`hydra` without a reason of ≥ 8 characters — so a stale prompt cannot claim a model the wrapper did not actually use.
 
 > Deep-dive: [`docs/validator-policy.md`](validator-policy.md), [`.claude/skills/judge-policy/SKILL.md`](../.claude/skills/judge-policy/SKILL.md), source: [`daemon/src/orchestrator/gates.ts`](../daemon/src/orchestrator/gates.ts).
 
@@ -532,10 +532,10 @@ Six commands accept per-run judge overrides: `/pp:run`, `/pp:team`, `/pp:best-of
 | `--judge-vendor=` | `codex` \| `agy` | `claude` is invalid — every gate is cross-vendor (JUDGE-1) and Claude is the generator. |
 | `--judge-model=` | an allow-listed critique id | Per-vendor allow-list from `JUDGE_MODEL_POLICY` (`daemon/src/config.ts`), surfaced by `doctor().judge_capabilities[<vendor>].allowed_critique_models`. |
 | `--judge-effort=` | `low` \| `medium` \| `high` \| `xhigh` | `xhigh` is Codex-only; agy has no `xhigh`. |
-| `--judge-escalate` | (boolean) | Selects the vendor's pinned escalated lane: Codex `gpt-6-astra` @ `medium`; agy has no separate escalated model, so it stays on `gemini-3.8-flash-medium`. |
+| `--judge-escalate` | (boolean) | Selects the vendor's pinned escalated lane: Codex `gpt-6-astra` @ `medium`; agy has no separate escalated model, so it stays on `gemini-4-hydrogen-medium`. |
 | `--judge-reason="…"` | ≥ 8 characters | Required whenever `--judge-model` or `--judge-effort` is given. Recorded on every verdict. |
 
-**Defaults** (no flags): Codex `gpt-6.1-sol` at `medium`; agy `gemini-3.8-flash-medium` at `medium`.
+**Defaults** (no flags): Codex `gpt-6.1-sol` at `medium`; agy `gemini-4-hydrogen-medium` at `medium`.
 
 #### STOP conditions
 
@@ -575,7 +575,7 @@ A layer that does not set a field leaves the lower layer's value intact. `"escal
 # Escalate to the pinned hard-gate lane (Codex gpt-6-astra)
 /pp:run --judge-escalate "…"
 
-# Route the judge to agy at its default pin (gemini-3.8-flash-medium)
+# Route the judge to agy at its default pin (gemini-4-hydrogen-medium)
 /pp:team --judge-vendor=agy security-review-team "…"
 
 # Name an explicit allow-listed model (vendor + reason both required)
@@ -1029,7 +1029,7 @@ Best-of-N runs N candidates in parallel through different vendors/models, then j
 ### How it works (the how)
 
 1. `start_best_of_stage(run_id, kind, gate_type, n)` allocates `N` git worktrees (or copy-mode dirs for non-git projects) and shuffles judge positions (Fisher-Yates, seeded for replay).
-2. Driver fans out `N` `engineer` invocations in parallel — pinned to different model IDs (e.g. `gpt-5.6-luna` + `gemini-3.8-flash-medium` + `claude-opus-5-6`).
+2. Driver fans out `N` `engineer` invocations in parallel — pinned to different model IDs (e.g. `gpt-5.6-luna` + `gemini-4-hydrogen-medium` + `claude-opus-5-6`).
 3. Each candidate writes its artifact to its own worktree.
 4. `diff_entropy(candidate_texts[])` computes Jaccard similarity. If > 90% similar across all candidates, the result is flagged — the model already converged, which usually means `/pp:run` would have been just as good.
 5. `judge-router` runs all N artifacts against the rubric. For N≥3, optionally a second judge runs and `borda_count(rankings[])` picks the winner from combined rankings.
@@ -1407,8 +1407,8 @@ Schema-level defaults are pinned in [`daemon/src/config.ts`](../daemon/src/confi
 
 | Tool | Purpose |
 |---|---|
-| `generate` | Run the Antigravity CLI (agy) in headless (`-p`) mode. Inputs: `prompt`, `cwd`, `model?` (default `gemini-3.8-flash-medium`), `output_schema?` (asks for structured JSON via the prompt; agy's raw headless output is plain text, not a JSON envelope), `untrusted_inputs?`. |
-| `critique` | Use agy as a cross-vendor judge. Inputs: the shared critique params above; `model?` defaults to `gemini-3.8-flash-medium`, `escalate: true` resolves to the same `gemini-3.8-flash-medium` pin (agy has no separate escalated model), `reasoning_effort?` defaults to `medium` (no `xhigh`). Same result envelope as Codex. |
+| `generate` | Run the Antigravity CLI (agy) in headless (`-p`) mode. Inputs: `prompt`, `cwd`, `model?` (default `gemini-4-hydrogen-medium`), `output_schema?` (asks for structured JSON via the prompt; agy's raw headless output is plain text, not a JSON envelope), `untrusted_inputs?`. |
+| `critique` | Use agy as a cross-vendor judge. Inputs: the shared critique params above; `model?` defaults to `gemini-4-hydrogen-medium`, `escalate: true` resolves to the same `gemini-4-hydrogen-medium` pin (agy has no separate escalated model), `reasoning_effort?` defaults to `medium` (no `xhigh`). Same result envelope as Codex. |
 
 > Source: [`daemon/src/mcp/harness-server.ts`](../daemon/src/mcp/harness-server.ts), [`daemon/src/mcp/codex-server.ts`](../daemon/src/mcp/codex-server.ts), [`daemon/src/mcp/antigravity-server.ts`](../daemon/src/mcp/antigravity-server.ts).
 
@@ -1526,7 +1526,7 @@ Costs are computed at `record_attempt` time using `prices.json`. Update prices w
 The harness tracks but does not enforce budgets. To keep spend sensible:
 
 - **Default to `/pp:run`, escalate to `/pp:best-of` only when the cost is justified.** A best-of-3 spends ≈3× generator tokens + ≈3× judge tokens versus a single run. Use it for design decisions, public contracts, and security-critical changes — not for typo fixes.
-- **Pin cheaper models for low-stakes stages.** When authoring a custom team, set `generator.primary` to a smaller model (e.g. `claude-haiku-4-5-20251001`, `gemini-3.8-flash-medium`) for `docs_polish` / `lint_class` stages. The cross-vendor judge still anchors quality on the high-stakes gates.
+- **Pin cheaper models for low-stakes stages.** When authoring a custom team, set `generator.primary` to a smaller model (e.g. `claude-haiku-4-5-20251001`, `gemini-4-hydrogen-medium`) for `docs_polish` / `lint_class` stages. The cross-vendor judge still anchors quality on the high-stakes gates.
 - **Watch the loop ceiling.** Every `/pp:gate` and `/pp:retry` increments the validator-call counter. If you hit the ceiling, the run can't finalize until you raise the cap or aborted it.
 - **Read `/pp:budget day:<today>` daily during heavy use.** A surprise spike usually traces to one model + one stage; `/pp:budget model:<id>` locates which model.
 - **Update `prices.json` when vendor pricing changes** so cost reports stay accurate. The file is at `~/.pair-programmer/prices.json` (and `daemon/prices.json` is the upstream default copied on first run).

@@ -7,7 +7,7 @@ agent JudgeCrossVendor under JudgeCrossVendorImported {
   // Intentionally NO `model:` field. Cross-vendor judges always dispatch to a
   // Codex or Antigravity (agy) critique CLI (never Claude) — the Claude session model is
   // irrelevant. Model ids for the non-Claude vendors are pinned in the agent
-  // body's Procedure section (gpt-6.1-sol for Codex; gemini-3.8-flash-medium for
+  // body's Procedure section (gpt-6.1-sol for Codex; gemini-4-hydrogen-medium for
   // agy; Codex escalated lane gpt-6-astra — agy has none). An operator may
   // override these per JUDGE-1a — see "Operator override" below. A frontmatter
   // `model:` would mislead anyone reading the file.
@@ -25,7 +25,7 @@ agent JudgeCrossVendor under JudgeCrossVendorImported {
   // the VENDOR CLI's (Codex/agy) effort, validated separately in
   // daemon/src/orchestrator/runs.ts:1006-1012 and recorded on the verdict row.
   // Setting effort: high here does NOT escalate the verdict and does NOT
-  // change the judge model's pin (gpt-6.1-sol / gemini-3.8-flash-medium
+  // change the judge model's pin (gpt-6.1-sol / gemini-4-hydrogen-medium
   // stay pinned unless an explicit JUDGE-1a override is made in the
   // Procedure's tool call). Do not mistake this field for a verdict escalation.
   extra claude { "color": "purple" }
@@ -91,8 +91,8 @@ agent JudgeCrossVendor under JudgeCrossVendorImported {
     2. Invoke it with `artifact_text`, `rubric_md`, `cwd`, and an EXPLICIT `model` arg (unless `escalate: true` is set — see below). You MUST pin the lane explicitly; never let the bridge's schema default fire. Use:
        - Codex default: `gpt-6.1-sol` at medium (per JUDGE-1).
        - Codex escalated: pass `escalate: true` (NOT a `model` arg) for sanctioned hard gates (major-scope security/architecture or final last-resort Reflexion retry) — this selects the pinned `gpt-6-astra` (medium) server-side. Do NOT escalate for ordinary gates.
-       - agy default: `gemini-3.8-flash-medium` for all gates (per JUDGE-1 as amended). The retired `gemini-3.7-flash-medium`, `gemini-3.1-pro-preview`, and bare `gemini-3.1-pro` pins are superseded. agy validates `--model` and exits non-zero on an unrecognized id — run `agy models` after any model-id change; `doctor()` reports `agy_pin_served`. See finding E2-1.
-       - agy escalated: none. `escalate: true` resolves to the same `gemini-3.8-flash-medium` pin (CONSTITUTION.md Article V as amended 2026-10-03), so escalating an agy judge changes nothing — do not rely on it.
+       - agy default: `gemini-4-hydrogen-medium` for all gates (the daemon pin since pair-programmer#104; CONSTITUTION.md Article V still names the retired `gemini-3.8-flash-medium` and awaits a HITL amendment). Every `gemini-3.x` id is retired (the CLI no longer serves it) and Claude ids are never allowed on agy. agy validates `--model` and exits non-zero on an unrecognized id — run `agy models` after any model-id change; `doctor()` reports `agy_pin_served`. See finding E2-1.
+       - agy escalated: none. `escalate: true` resolves to the same `gemini-4-hydrogen-medium` pin (agy has no separate escalated model, per CONSTITUTION.md Article V as amended 2026-10-03), so escalating an agy judge changes nothing — do not rely on it.
 
        **`escalate` and `model` are mutually exclusive.** Pass one or the other, never both — the bridge rejects the pair. And a non-allow-listed model id now **THROWS at the bridge** (it is no longer silently ignored or replaced by the pin), so passing a guessed id fails the stage rather than quietly judging with the default. Legal ids per vendor come from `doctor().judge_capabilities[<vendor>].allowed_critique_models`.
 

@@ -334,7 +334,7 @@ export function describeJudgeCapabilities(): Record<string, JudgeCapabilitySumma
       unavailable_when_generator_model_is: [],
       notes:
         `pp_agy.critique defaults to "${agy.default.model}" (escalated: "${agy.escalated.model}"). ` +
-        `agy serves eight critique-eligible ids (${agy.allowed_models.join(", ")}), so same-vendor agy ` +
+        `agy serves ${agy.allowed_models.length} critique-eligible ids (${agy.allowed_models.join(", ")}), so same-vendor agy ` +
         `judging is NOT degenerate: the daemon picks an allow-listed id different from the generator's. ` +
         `Self-judging on the identical model id is rejected by record_verdict.`,
     },
