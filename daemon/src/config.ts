@@ -7,7 +7,7 @@ import { z } from "zod";
 // touch the other only from inside function bodies (never at module-evaluation
 // time), so whichever module is entered first finishes initializing before any
 // cross-module value is read.
-import { resolveAgyInvocation } from "./mcp/agy-model.js";
+import { isForbiddenAgyModel, resolveAgyInvocation } from "./mcp/agy-model.js";
 import { log } from "./util/logger.js";
 
 /** Default ceiling on validator (judge) calls per single run. Phase 4 enforces. */
@@ -53,22 +53,19 @@ export type VendorJudgePolicy = {
  * judge may run at, and at what reasoning effort. `DEFAULT_MODELS` below is
  * DERIVED from this table; do not repin a judge by editing DEFAULT_MODELS.
  *
- * IMPORTANT — agy model-id handling, verified against agy 1.1.24 by direct
- * probe on 2026-09-02:
- *  - `agy --model <id>` rejects BOTH unknown ids and retired ids: exit 1,
- *    status ERROR, "invalid model selection". There is NO silent fallback to a
- *    CLI default — E2-1's retired `gemini-3.1-pro-preview` is rejected outright
- *    like any other unknown id.
- *  - An effort-SUFFIXED id combined with `--effort` is an error
+ * IMPORTANT — agy model-id handling, verified against agy 1.6.7 by direct
+ * probe on 2026-12-31:
+ *  - `agy --model <id>` rejects unknown and retired ids: exit 1, "invalid model
+ *    selection". There is NO silent fallback to a CLI default.
+ *  - An effort-SUFFIXED id combined with a DIFFERENT `--effort` is an error
  *    ("conflicts with --effort"). Pass the suffixed id alone.
- *  - A BARE family plus `--effort low|medium|high` works.
  *    `resolveAgyInvocation` (mcp/agy-model.ts) canonicalizes every input to a
  *    suffixed id so pp never needs to pass `--effort` at all.
- *  - Ids served as of 1.1.24: gemini-3.8-flash-{high,medium,low},
- *    gemini-3.7-flash-{high,medium,low}, gemini-3.6-flash-{high,medium,low},
- *    gemini-3.1-pro-{high,low}, claude-sonnet-4-6, claude-opus-4-6-thinking,
- *    gpt-oss-120b-medium. The 3.1 lane exposes effort-suffixed ids only —
- *    there is no bare `gemini-3.1-pro`.
+ *  - Gemini ids served: gemini-4-neon-{low,medium,high,xhigh},
+ *    gemini-4-carbon-{low,medium,high}, gemini-4-hydrogen-{low,medium,high,xhigh},
+ *    gemini-helium-{low,medium,high,xhigh}. The CLI also serves Claude ids; those
+ *    are NEVER allowed here (agy is the cross-vendor lane for Claude-generated
+ *    code, see `isForbiddenAgyModel`).
  *  - `agy models` remains the keep-up-to-date check and `doctor()` runs it,
  *    reporting `agy_pin_served` — see `orchestrator/agy-pin.ts`.
  */
@@ -89,12 +86,17 @@ export const JUDGE_MODEL_POLICY = {
     // Article V as amended 2026-10-03: agy has NO separate escalated model. An
     // `escalate` request resolves to the same pin as the default. Every pinned
     // lane runs at medium; other efforts / ids remain JUDGE-1a overrides.
-    default:   { model: "gemini-3.8-flash-medium", reasoning_effort: "medium" },
-    escalated: { model: "gemini-3.8-flash-medium", reasoning_effort: "medium" },
+    //
+    // pair-programmer#104 (2026-12-31): the gemini-3.x ids named by Article V
+    // are no longer served by agy. Repinned to Gemini 4 Hydrogen; the Article V
+    // text still needs a HITL `/pp:constitution amend`.
+    default:   { model: "gemini-4-hydrogen-medium", reasoning_effort: "medium" },
+    escalated: { model: "gemini-4-hydrogen-medium", reasoning_effort: "medium" },
     allowed_models: [
-      "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
-      "gemini-3.7-flash-high", "gemini-3.7-flash-medium", "gemini-3.7-flash-low",
-      "gemini-3.1-pro-high",   "gemini-3.1-pro-low",
+      "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+      "gemini-4-neon-high",     "gemini-4-neon-medium",     "gemini-4-neon-low",
+      "gemini-4-carbon-high",   "gemini-4-carbon-medium",   "gemini-4-carbon-low",
+      "gemini-helium-high",     "gemini-helium-medium",     "gemini-helium-low",
     ],
     allowed_efforts: ["low", "medium", "high"],
   },
@@ -112,7 +114,7 @@ export const DEFAULT_MODELS = {
   codex_generate:            "gpt-5.6-luna",
   codex_critique:            JUDGE_MODEL_POLICY.codex.default.model,
   codex_critique_escalated:  JUDGE_MODEL_POLICY.codex.escalated.model,
-  agy_generate:              "gemini-3.8-flash-medium",
+  agy_generate:              "gemini-4-hydrogen-medium",
   agy_critique:              JUDGE_MODEL_POLICY.agy.default.model,
   agy_critique_escalated:    JUDGE_MODEL_POLICY.agy.escalated.model,
 } as const;
@@ -316,6 +318,7 @@ export function judgePolicyFor(producer: string): VendorJudgePolicy | null {
 export function isAllowedJudgeModel(producer: string, modelId: string): boolean {
   const policy = judgePolicyFor(producer);
   if (!policy) return false;
+  if (normalizeProducer(producer) === "agy" && isForbiddenAgyModel(modelId)) return false;
   return policy.allowed_models.includes(modelId);
 }
 

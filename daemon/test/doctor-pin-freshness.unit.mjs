@@ -119,16 +119,31 @@ test("unpricedJudgeModels covers both vendors' allow-lists, deduplicated", () =>
 
 const AGY_MODELS_STDOUT = [
   "Fetching available models...",
-  "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
-  "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
-  "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
-  "gemini-3.7-flash-high\tGemini 3.7 Flash (High)",
-  "gemini-3.7-flash-medium\tGemini 3.7 Flash (Medium)",
-  "gemini-3.7-flash-low\tGemini 3.7 Flash (Low)",
-  "gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
-  "gemini-3.1-pro-low\tGemini 3.1 Pro (Low)",
+  "gemini-4-neon-high\tGemini Neon (High)",
+  "gemini-4-neon-medium\tGemini Neon (Medium)",
+  "gemini-4-neon-low\tGemini Neon (Low)",
+  "gemini-4-carbon-medium\tGemini Carbon (Medium)",
+  "gemini-4-carbon-high\tGemini Carbon (High)",
+  "gemini-4-carbon-low\tGemini Carbon (Low)",
+  "gemini-helium-high\tGemini Helium (High)",
+  "gemini-helium-medium\tGemini Helium (Medium)",
+  "gemini-helium-low\tGemini Helium (Low)",
+  "gemini-4-hydrogen-high\tGemini Hydrogen (High)",
+  "gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)",
+  "gemini-4-hydrogen-low\tGemini Hydrogen (Low)",
   "",
 ].join("\n");
+
+test("pp#104: doctor flags the stale gemini-3.8 pin against the live agy 1.6.7 list", () => {
+  const stale = "gemini-3.8-flash-medium";
+  const res = evaluateAgyPins(
+    { critique_default: stale, critique_escalated: stale, generate: stale },
+    parseAgyModels(AGY_MODELS_STDOUT),
+  );
+  assert.equal(res.agy_pin_served, false);
+  assert.deepEqual(res.per_pin, { critique_default: false, critique_escalated: false, generate: false });
+  assert.match(res.note, /gemini-3\.8-flash-medium/);
+});
 
 test("doctor's agy surface: healthy install is all-true with no drift", () => {
   const res = evaluateAgyPins(defaultAgyPins(), parseAgyModels(AGY_MODELS_STDOUT));

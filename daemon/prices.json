@@ -1,6 +1,6 @@
 {
   "_comment": "Per-1M-token USD prices. User-editable. Used to compute cost_usd per attempt. Update as vendor pricing changes. Every rate below is the vendor's Standard (non-batch, non-priority) short-context rate; cost_usd does not model prompt caching, long-context surcharges, batch/flex discounts or fast-mode premiums.",
-  "_updated": "2026-12-22",
+  "_updated": "2026-12-31",
   "_sources": {
     "openai": "https://developers.openai.com/api/docs/pricing (gpt-5.1-codex-max: https://developers.openai.com/api/docs/models/gpt-5.1-codex-max)",
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -18,6 +18,18 @@
     "gpt-5.1-codex-max":{ "input": 1.25,  "output": 10.00 }
   },
   "google": {
+    "gemini-4-hydrogen-high":   { "input": 1.50, "output": 7.50 },
+    "gemini-4-hydrogen-medium": { "input": 1.50, "output": 7.50 },
+    "gemini-4-hydrogen-low":    { "input": 1.50, "output": 7.50 },
+    "gemini-4-neon-high":       { "input": 3.00, "output": 15.00 },
+    "gemini-4-neon-medium":     { "input": 3.00, "output": 15.00 },
+    "gemini-4-neon-low":        { "input": 3.00, "output": 15.00 },
+    "gemini-4-carbon-high":     { "input": 4.00, "output": 20.00 },
+    "gemini-4-carbon-medium":   { "input": 4.00, "output": 20.00 },
+    "gemini-4-carbon-low":      { "input": 4.00, "output": 20.00 },
+    "gemini-helium-high":       { "input": 1.50, "output": 7.50 },
+    "gemini-helium-medium":     { "input": 1.50, "output": 7.50 },
+    "gemini-helium-low":        { "input": 1.50, "output": 7.50 },
     "gemini-3.8-flash-high":   { "input": 0.75, "output": 3.75 },
     "gemini-3.8-flash-medium": { "input": 0.75, "output": 3.75 },
     "gemini-3.8-flash-low":    { "input": 0.75, "output": 3.75 },
@@ -54,6 +66,10 @@
     "gpt-5.4": "CONFIRMED 2026-10-03 (OpenAI pricing). Short context (<272K): $2.50 / $15.00 (cached $0.25). Long context: $5.00 / $22.50.",
     "gpt-5.3-codex": "CONFIRMED 2026-10-03 (OpenAI pricing, Specialized models section): $1.75 / $14.00 (cached $0.175).",
     "gpt-5.1-codex-max": "CONFIRMED 2026-10-03 from the model page (not listed in the main pricing table): $1.25 / $10.00 (cached $0.125).",
+    "gemini-4-hydrogen-*": "CONFIRMED 2026-12-31 (Gemini API pricing, paid tier): $1.50 / $7.50. agy effort suffixes share one rate.",
+    "gemini-4-neon-*": "CONFIRMED 2026-12-31 (Gemini API pricing, paid tier): $3.00 / $15.00. agy effort suffixes share one rate.",
+    "gemini-4-carbon-*": "CONFIRMED 2026-12-31 (Gemini API pricing, paid tier): $4.00 / $20.00. agy effort suffixes share one rate.",
+    "gemini-helium-*": "CONFIRMED 2026-12-31 (Gemini API pricing, paid tier): $1.50 / $7.50. agy effort suffixes share one rate.",
     "gemini-3.8-flash-*": "CONFIRMED 2026-10-03 (Gemini API pricing, paid tier). $0.75 / $3.75 THROUGH 2026-12-31; Google has announced $1.50 / $7.50 starting 2027-01-01 — update on that date. agy effort suffixes (high/medium/low) share one rate.",
     "gemini-3.7-flash-*": "CONFIRMED 2026-10-03 (Gemini API pricing, paid tier). $0.75 / $3.75 THROUGH 2026-12-31; $1.50 / $7.50 starting 2027-01-01 — update on that date.",
     "gemini-3.1-pro-high": "CONFIRMED 2026-10-03 (Gemini API pricing lists gemini-3.1-pro-preview). Prompts <=200K: $2.00 / $12.00; >200K: $4.00 / $18.00. An agy effort-suffixed alias of the same model; shares the rate.",
