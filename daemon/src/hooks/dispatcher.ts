@@ -234,15 +234,46 @@ function normalizeHookInput(raw: unknown): HookInput {
 
 export { normalizeHookInput };
 
+/**
+ * How long a CLI hook waits on a stdin that is silent and never closed. This is
+ * a hang guard, NOT a delivery budget: on a loaded host the payload can arrive
+ * seconds after the hook starts, and judging `{}` instead of it makes every
+ * blocking gate fail open (pair-programmer#120). Below the shortest declared
+ * hook timeout.
+ */
+const STDIN_IDLE_MS = 10_000;
+
+function isCompleteJsonObject(text: string): boolean {
+  const t = text.trim();
+  if (!t.startsWith("{") || !t.endsWith("}")) return false;
+  try { JSON.parse(t); return true; } catch { return false; }
+}
+
+/** Resolves on EOF, on a complete JSON payload, or after STDIN_IDLE_MS of silence. */
 async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
   return await new Promise<string>((resolve) => {
     let buf = "";
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const done = (): void => { clearTimeout(idle); resolve(buf); };
+    const arm = (): void => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        // Timers run before I/O: let a starved process read what is already
+        // queued before concluding that stdin is silent.
+        const seen = buf.length;
+        setImmediate(() => { if (buf.length === seen) done(); });
+      }, STDIN_IDLE_MS);
+    };
     process.stdin.setEncoding("utf8");
-    process.stdin.on("data", c => { buf += c; });
-    process.stdin.on("end", () => resolve(buf));
-    process.stdin.on("error", () => resolve(buf));
-    // If stdin closes immediately (no piped input), fall through.
-    setTimeout(() => resolve(buf), 200);
+    process.stdin.on("data", c => {
+      buf += c;
+      if (isCompleteJsonObject(buf)) done();
+      else arm();
+    });
+    process.stdin.on("end", done);
+    process.stdin.on("error", done);
+    arm();
   });
 }
 
