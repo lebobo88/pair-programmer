@@ -7,7 +7,10 @@
  * CliRunResult and CodexResult carried no timeout signal.
  *
  * The fake CLI is a plain node script (no child processes). Test-level hard
- * timeout: 30 s. Run: node --test test/cli-runner-timed-out-flag.unit.mjs
+ * timeout: 180 s. Where the CLI exits by itself, timeout_ms is far above any
+ * node cold start (pair-programmer#120: with 1 s, a loaded host timed out a
+ * script that only calls process.exit). Only the hang case keeps it short.
+ * Run: node --test test/cli-runner-timed-out-flag.unit.mjs
  */
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
@@ -25,7 +28,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DIST = join(__dirname, "..", "dist");
 const { runCliWithRetry } = await import(pathToFileURL(join(DIST, "mcp", "cli-runner.js")).href);
 
-const HARD_TIMEOUT = { timeout: 30_000 };
+const HARD_TIMEOUT = { timeout: 180_000 };
+const EXITS_FIRST_MS = 120_000;
 
 function makeProject() {
   const dir = mkdtempSync(join(tmpdir(), "pp-cli-timed-out-proj-"));
@@ -62,7 +66,7 @@ test("a CLI that exits 0 at once does not report timed_out", HARD_TIMEOUT, async
     cliArgs: [script],
     cwd: dir,
     vendor: "codex",
-    timeout_ms: 1000,
+    timeout_ms: EXITS_FIRST_MS,
     retry_on_transient: false,
   });
   assert.equal(run.exit_code, 0);
@@ -77,7 +81,7 @@ test("a CLI that exits non-zero quickly does not report timed_out", HARD_TIMEOUT
     cliArgs: [script],
     cwd: dir,
     vendor: "codex",
-    timeout_ms: 5000,
+    timeout_ms: EXITS_FIRST_MS,
     retry_on_transient: false,
   });
   assert.equal(run.exit_code, 3);

@@ -57,10 +57,14 @@
 // in the guard's logic is therefore caught identically whether it is
 // exercised against the real tree or a synthetic fixture.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./fixtures/isolated-env.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -508,13 +512,89 @@ it("this file never reads .claude/settings.json (only settings.template.json)", 
   assert.ok(TEMPLATE_PATH.endsWith("settings.template.json"), "TEMPLATE_PATH must resolve to the template, not the generated file");
 });
 
+// "Near-instant" without measuring machine contention (#115). The bare wall time
+// of an import on a loaded host says how busy the host is. So three checks: CPU
+// time, no process started at load, and (for blocking that does neither) wall
+// time in excess of a baseline import timed in the same fresh child.
+//
+// The baseline is a generated module graph, not a single trivial module: its
+// cost (file reads and compiles) has to grow with load as the dispatcher's does,
+// or the difference grows with load too.
+// Sized to the dispatcher's own import cost (about 0.6-1 s idle; 800 modules
+// measured 0.66-0.76 s). It must not exceed that cost by much, or the 6 s
+// blocking case below would slip under the limit on a slow host.
+const BASELINE_MODULES = 700;
+const baselineDir = mkdtempSync(join(tmpdir(), "pp-import-baseline-"));
+for (let i = 0; i < BASELINE_MODULES; i++) {
+  const body = Array.from({ length: 40 }, (_, j) => `export function f${j}(a) { return a + ${i * j}; }`).join("\n");
+  writeFileSync(join(baselineDir, `m${i}.mjs`), body, "utf8");
+}
+const BASELINE = join(baselineDir, "index.mjs");
+writeFileSync(BASELINE, Array.from({ length: BASELINE_MODULES }, (_, i) => `import "./m${i}.mjs";`).join("\n"), "utf8");
+
+const EXCESS_LIMIT_MS = 5000;
+
+/**
+ * Import wall time of `url` minus the baseline's, both timed in one fresh child.
+ * Returns the first attempt under the limit, else the smallest of `attempts`:
+ * a load spike rarely hits every attempt, a blocking module always does.
+ */
+function importExcessMs(url, attempts = 3) {
+  const probe =
+    "const time = async (u) => { const t = performance.now(); await import(u); return performance.now() - t; };" +
+    `const base = await time(${JSON.stringify(pathToFileURL(BASELINE).href)});` +
+    `const target = await time(${JSON.stringify(url)});` +
+    "process.stdout.write(String(target - base));";
+  let best = Infinity;
+  for (let i = 0; i < attempts && best >= EXCESS_LIMIT_MS; i++) {
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      env: isolatedChildEnv().env, encoding: "utf8", timeout: HOOK_CHILD_TIMEOUT_MS,
+    });
+    best = Math.min(best, Number(out));
+  }
+  return best;
+}
+
+const DISPATCHER_URL = pathToFileURL(join(DIST, "hooks", "dispatcher.js")).href;
+
 let listHookHandlers;
 await itAsync("dispatcher.js imports cleanly with no side effects (no hook run, no process.exit, no DB touch)", async () => {
-  const before = Date.now();
-  const mod = await import(pathToFileURL(join(DIST, "hooks", "dispatcher.js")).href);
+  const childProcess = createRequire(import.meta.url)("node:child_process");
+  const originals = {};
+  const launched = [];
+  for (const fn of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
+    originals[fn] = childProcess[fn];
+    childProcess[fn] = (...args) => { launched.push(fn); return originals[fn](...args); };
+  }
+  syncBuiltinESMExports();
+  let mod;
+  let cpuMs;
+  try {
+    const cpuBefore = process.cpuUsage();
+    mod = await import(DISPATCHER_URL);
+    const cpu = process.cpuUsage(cpuBefore);
+    cpuMs = (cpu.user + cpu.system) / 1000;
+  } finally {
+    Object.assign(childProcess, originals);
+    syncBuiltinESMExports();
+  }
   assert.equal(typeof mod.listHookHandlers, "function", "listHookHandlers must be exported");
-  assert.ok(Date.now() - before < 5000, "import must be near-instant (no blocking I/O at module scope)");
   listHookHandlers = mod.listHookHandlers;
+  assert.deepEqual(launched, [], "import must not start a process at module scope");
+  assert.ok(cpuMs < 5000, `import must be near-instant, used ${Math.round(cpuMs)} ms of CPU`);
+  const excess = importExcessMs(DISPATCHER_URL);
+  assert.ok(excess < EXCESS_LIMIT_MS,
+    `import must not block at module scope: ${Math.round(excess)} ms beyond the baseline import`);
+});
+
+it("the import check fails a module that blocks synchronously for 6 s at load, without using CPU", () => {
+  // The dispatcher plus a blocking statement: what a regression would look like.
+  const blocking = join(baselineDir, "blocking.mjs");
+  writeFileSync(blocking,
+    `import ${JSON.stringify(DISPATCHER_URL)};\n` +
+    "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);\n", "utf8");
+  const excess = importExcessMs(pathToFileURL(blocking).href, 1);
+  assert.ok(excess >= EXCESS_LIMIT_MS, `a 6 s block must exceed the limit, measured ${Math.round(excess)} ms`);
 });
 
 const EXPECTED_IMPLEMENTED = [

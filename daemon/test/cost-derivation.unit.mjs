@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { setIsolatedProcessEnv, isolatedChildEnv } from "./fixtures/isolated-env.mjs";
+import { setIsolatedProcessEnv, isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./fixtures/isolated-env.mjs";
 
 /** Recursive *.md finder. Written when the floor was Node 20, before
  * node:fs globSync (Node 22+); the floor is now 26.12.1 per AGENTS.md. */
@@ -104,7 +104,7 @@ function runHookChild(event, name, payload, extraEnv = {}) {
       extra: { EIGHTS_SKIP_AUDIT_CHECK: "1", ...extraEnv },
     }).env,
     encoding: "utf8",
-    timeout: 20_000,
+    timeout: HOOK_CHILD_TIMEOUT_MS,
   });
 }
 

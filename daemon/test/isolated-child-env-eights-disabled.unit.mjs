@@ -30,7 +30,7 @@ import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { isolatedChildEnv } from "./fixtures/isolated-env.mjs";
+import { isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./fixtures/isolated-env.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DIST = join(__dirname, "..", "dist");
@@ -78,11 +78,14 @@ function testRealChildProcessNeverSpawns() {
     scriptPath,
     [
       `const mod = await import(${JSON.stringify(eightsClientHref)});`,
-      "const startedAt = Date.now();",
+      // A short-circuit resolves in microtasks alone; any spawn attempt has to
+      // cross an event-loop turn, so this immediate would run first.
+      "let turned = false;",
+      "setImmediate(() => { turned = true; });",
       "const ok = await mod.isAvailable();",
-      "const elapsedMs = Date.now() - startedAt;",
+      "const sameTurn = !turned;",
       "const pid = mod.getConnectedDaemonPidForTesting();",
-      "process.stdout.write(JSON.stringify({ ok, elapsedMs, pid }));",
+      "process.stdout.write(JSON.stringify({ ok, sameTurn, pid }));",
     ].join("\n"),
     "utf8",
   );
@@ -94,21 +97,22 @@ function testRealChildProcessNeverSpawns() {
     // this is the same isolation guarantee every isolatedChildEnv() call
     // site relies on when it hands this `env` to StdioClientTransport/
     // execaSync.
-    raw = execFileSync(process.execPath, [scriptPath], { env, encoding: "utf8", timeout: 15_000 });
+    raw = execFileSync(process.execPath, [scriptPath], { env, encoding: "utf8", timeout: HOOK_CHILD_TIMEOUT_MS });
   } finally {
     try { rmSync(scriptDir, { recursive: true, force: true }); } catch { /* best-effort */ }
     try { rmSync(ppHome, { recursive: true, force: true }); } catch { /* best-effort */ }
   }
 
-  const { ok, elapsedMs, pid } = JSON.parse(raw);
+  const { ok, sameTurn, pid } = JSON.parse(raw);
   assert.equal(ok, false, "a real child process spawned with isolatedChildEnv()'s built env must report isAvailable()===false");
   assert.equal(pid, null, "no daemon subprocess pid should ever be recorded -- proves no real TheEights (or fixture) was spawned");
-  assert.ok(
-    elapsedMs < 500,
-    `child process's isAvailable() took ${elapsedMs}ms -- a real spawn attempt (even a failing one) costs far more than a same-process short-circuit; ` +
+  assert.equal(
+    sameTurn,
+    true,
+    "child process's isAvailable() needed an event-loop turn -- a real spawn attempt (even a failing one) does, a same-process short-circuit does not; " +
       "this would regress if isolatedChildEnv()'s default stopped disabling the ecosystem probe",
   );
-  console.log(`✓ a real child process spawned with isolatedChildEnv()'s built env never reaches TheEights (${elapsedMs}ms, isAvailable=false, pid=null)`);
+  console.log("✓ a real child process spawned with isolatedChildEnv()'s built env never reaches TheEights (same turn, isAvailable=false, pid=null)");
 }
 
 function main() {

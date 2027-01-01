@@ -36,7 +36,7 @@ function killAnyProcessReferencing(needle) {
     if (process.platform === "win32") {
       const escaped = needle.replace(/'/g, "''");
       const out = execSync(
-        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${escaped}*' } | Select-Object -ExpandProperty ProcessId"`,
+        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${escaped}*' -and $_.CommandLine -notlike '*Get-CimInstance*' } | Select-Object -ExpandProperty ProcessId"`,
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
       );
       for (const line of out.split(/\r?\n/)) {
@@ -220,7 +220,7 @@ function installHangingVendorShims() {
       // reaped any spawned shim process (that's what's under test), but kill
       // by path reference too so a regression can't leak past this test.
       killAnyProcessReferencing(dir);
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     },
   };
 }
@@ -265,7 +265,7 @@ function installFastUnconfiguredVendorShims() {
       for (const [k, v] of Object.entries(prevEnvVars)) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       rmSync(isolatedHome, { recursive: true, force: true });
     },
   };

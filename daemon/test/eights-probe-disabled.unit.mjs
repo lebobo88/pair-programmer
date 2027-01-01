@@ -49,22 +49,22 @@ async function testProbeDisabledNeverSpawns() {
 
   assert.equal(mod.isAvailableSync(), false, "isAvailableSync starts false");
 
-  const startedAt = Date.now();
+  let turned = false;
+  setImmediate(() => { turned = true; });
   const ok = await mod.isAvailable();
-  const elapsedMs = Date.now() - startedAt;
+  const sameTurn = !turned;
 
   assert.equal(ok, false, "isAvailable() must be false when PP_ECOSYSTEM_DISABLED=1");
   assert.equal(mod.isAvailableSync(), false, "isAvailableSync stays false");
-  // A real spawn attempt (even one that ultimately fails) involves process
-  // creation + at least one connect handshake; the production probe timeout
-  // alone is 3000ms. A same-process short-circuit with no I/O resolves in
-  // low single-digit milliseconds. 500ms is a generous ceiling that would
-  // still fail if probe() were spawning anything.
-  assert.ok(
-    elapsedMs < 500,
-    `isAvailable() took ${elapsedMs}ms with PP_ECOSYSTEM_DISABLED=1 -- ` +
+  // A real spawn attempt (even one that ultimately fails) has to cross an
+  // event-loop turn; a same-process short-circuit resolves in microtasks alone.
+  // Not a wall-clock ceiling: a loaded host stalls either one (#120).
+  assert.equal(
+    sameTurn,
+    true,
+    `isAvailable() needed an event-loop turn with PP_ECOSYSTEM_DISABLED=1 -- ` +
       `this should be a same-process short-circuit with no subprocess spawn ` +
-      `and no network I/O; a slow result here means the disable flag stopped ` +
+      `and no network I/O; a late result here means the disable flag stopped ` +
       `working and probe() is reaching resolveDaemonEntry()/StdioClientTransport again`
   );
   assert.equal(
@@ -72,7 +72,7 @@ async function testProbeDisabledNeverSpawns() {
     null,
     "no daemon subprocess pid should ever be recorded when the probe is disabled"
   );
-  console.log(`✓ PP_ECOSYSTEM_DISABLED=1 short-circuits probe() with no spawn (${elapsedMs}ms)`);
+  console.log(`✓ PP_ECOSYSTEM_DISABLED=1 short-circuits probe() with no spawn`);
 }
 
 function testRunTestsScriptSetsTheFlag() {

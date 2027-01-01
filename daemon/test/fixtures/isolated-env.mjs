@@ -27,6 +27,14 @@ import { join } from "node:path";
 export const LEDGER_LOCATION_VARS = Object.freeze(["PP_DB_PATH", "PP_HOME"]);
 
 /**
+ * Wall-clock budget for one spawned hook / dist child (pair-programmer#120).
+ * It only stops a child that never exits; no test asserts speed with it. A node
+ * cold start plus the dist import takes about 1 s idle and has exceeded 20 s on
+ * a saturated Windows host, so the budget is far above both.
+ */
+export const HOOK_CHILD_TIMEOUT_MS = 120_000;
+
+/**
  * Returns a shallow copy of `base` (default process.env) with every
  * ledger-location override variable removed. Never mutates `base`.
  */
