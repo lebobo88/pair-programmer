@@ -380,6 +380,14 @@ test("a guard waits for a running build and then runs the real guard", () => {
   assert.equal(out.stdout, "daemon hook PreToolUse block-destructive-shell\n");
 });
 
+test("PP_GUARD_WAIT_MS=0 means no wait, not the default", () => {
+  const root = plugin();
+  const env = fakeEnv(root, { FAKE_MS: "2000", PP_GUARD_WAIT_MS: "0" });
+  const out = launch(root, ["hook", "PreToolUse", "block-destructive-shell"], env);
+  assert.equal(out.status, 2, out.stderr);
+  assert.match(out.stderr, /still building/);
+});
+
 test("a guard that crashes while unbuilt blocks too", () => {
   const root = plugin();
   // A file where the lock directory goes: taking or reading the lock throws.

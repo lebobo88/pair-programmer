@@ -11,6 +11,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setIsolatedProcessEnv, isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./fixtures/isolated-env.mjs";
@@ -29,11 +30,11 @@ const TRICKLE_BYTES = 60;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Spawn the real gate, feed its stdin through `feed`, and return its decision. */
-function runGate(feed) {
+function runGate(feed, nodeArgs = []) {
   const env = isolatedChildEnv({ ppHome, ppDbPath }).env;
   delete env.PP_ALLOW_DESTRUCTIVE;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(DIST, "index.js"), "hook", "PreToolUse", "block-destructive-shell"], {
+    const child = spawn(process.execPath, [...nodeArgs, join(DIST, "index.js"), "hook", "PreToolUse", "block-destructive-shell"], {
       env, windowsHide: true, timeout: HOOK_CHILD_TIMEOUT_MS,
     });
     let stdout = "";
@@ -48,7 +49,37 @@ function runGate(feed) {
   });
 }
 
+/** Node flags that make the hook believe it has already run for `seconds`. */
+const usedUp = (seconds) => ["--import", `data:text/javascript,process.uptime=()=>${seconds}`];
+
 describe("CLI hook stdin", () => {
+  test("time already used by the process shrinks the stdin wait (pp#119)", async () => {
+    // 21 s used, as after the launcher waited on a build: the 10 s idle wait
+    // would overrun the 30 s host timeout, which does not block.
+    let open;
+    const started = Date.now();
+    const r = await runGate((stdin) => { open = stdin; }, usedUp(21));
+    const ms = Date.now() - started;
+    open.destroy();
+    assert.equal(r.code, 0);
+    assert.ok(ms < 8_000, `the hook waited ${ms} ms on a silent stdin`);
+  });
+
+  test("the deadline matches the declared guard timeout and leaves room after the launcher's wait", async () => {
+    const { GUARD_HOOK_TIMEOUT_MS, HOOK_RESERVE_MS, STDIN_MIN_MS } = await import("../dist/hooks/dispatcher.js");
+    const { GUARD_WAIT_MS } = await import("../../scripts/ensure-daemon.mjs");
+    const manifest = JSON.parse(readFileSync(join(DIST, "..", "..", "hooks", "hooks.json"), "utf8"));
+    const declared = manifest.hooks.PreToolUse.flatMap((e) => e.hooks).filter((h) => h.type === "command");
+    assert.ok(declared.length > 0);
+    for (const h of declared) assert.equal(h.timeout * 1000, GUARD_HOOK_TIMEOUT_MS, h.command);
+    assert.ok(GUARD_WAIT_MS + STDIN_MIN_MS + HOOK_RESERVE_MS < GUARD_HOOK_TIMEOUT_MS);
+  });
+
+  test("a payload already queued is judged even when the deadline has passed", async () => {
+    const r = await runGate((stdin) => { stdin.end(PAYLOAD); }, usedUp(60));
+    assert.equal(r.denied, true, `got ${r.raw || "(allowed)"}`);
+  });
+
   test("a payload that arrives seconds late is still judged", async () => {
     const r = await runGate(async (stdin) => { await sleep(LATE_MS); stdin.end(PAYLOAD); });
     assert.equal(r.denied, true, `late payload must still be denied; exit ${r.code}, got ${r.raw || "(allowed)"}`);

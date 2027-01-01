@@ -34,7 +34,9 @@ const POLL_MS = 250;
 // A guard's hooks.json timeout is 30 s, and a timed-out PreToolUse hook does
 // NOT block (https://code.claude.com/docs/en/hooks, "Timeouts"), so the wait,
 // counted from process start, leaves room to still exit 2 or run the guard.
-const GUARD_WAIT_MS = 18_000;
+// The guard then reads stdin until 22 s from process start
+// (daemon/src/hooks/dispatcher.ts); this leaves 7 s for its import and that read.
+export const GUARD_WAIT_MS = 15_000;
 
 export function paths(root) {
   const daemon = join(root, "daemon");
@@ -277,7 +279,8 @@ async function guard(root, args) {
     return notice(message);
   }
   // The variable can only shorten the wait: a longer one would outlast the hook.
-  const wait = Math.min(Number(process.env.PP_GUARD_WAIT_MS) || GUARD_WAIT_MS, GUARD_WAIT_MS);
+  const asked = process.env.PP_GUARD_WAIT_MS?.trim();
+  const wait = Math.min(asked && Number.isFinite(Number(asked)) ? Number(asked) : GUARD_WAIT_MS, GUARD_WAIT_MS);
   while (!isReady(root) && (running || isLocked(root)) && process.uptime() * 1000 < wait) {
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
