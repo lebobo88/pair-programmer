@@ -36,7 +36,7 @@ function killAnyProcessReferencing(needle) {
     if (process.platform === "win32") {
       const escaped = needle.replace(/'/g, "''");
       const out = execSync(
-        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${escaped}*' } | Select-Object -ExpandProperty ProcessId"`,
+        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${escaped}*' -and $_.CommandLine -notlike '*Get-CimInstance*' } | Select-Object -ExpandProperty ProcessId"`,
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
       );
       for (const line of out.split(/\r?\n/)) {

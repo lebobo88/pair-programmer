@@ -49,13 +49,16 @@ const NEVER_MS = 120_000;
 const SLACK_MS = 30_000;
 
 // ── process bookkeeping ────────────────────────────────────────────────────
-const ownedPids = new Set();
+// NEVER kill by a remembered pid. Windows reuses pids quickly, and a
+// `taskkill /T /F` on a recorded one has every chance of landing on another
+// test file's process, which then exits 1 having reported nothing. Cleanup goes
+// by identity: a child handle that has not exited, or the command-line sweep.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-function killTreeIfAlive(pid) {
-  if (!alive(pid)) return;
+function killRunningTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
   try {
-    if (IS_WIN) execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    else process.kill(pid, "SIGKILL");
+    if (IS_WIN) execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    else child.kill("SIGKILL");
   } catch { /* already gone */ }
 }
 
@@ -68,11 +71,7 @@ async function waitDead(pid, ms = SLACK_MS) {
   return !alive(pid);
 }
 
-function readPids(pidFile) {
-  const p = JSON.parse(readFileSync(pidFile, "utf8"));
-  for (const v of Object.values(p)) ownedPids.add(v);
-  return p;
-}
+const readPids = (pidFile) => JSON.parse(readFileSync(pidFile, "utf8"));
 
 // ── fake CLIs ──────────────────────────────────────────────────────────────
 const FAKE_DIR = mkdtempSync(join(tmpdir(), "pp-cli-tree-kill-fakes-"));
@@ -97,10 +96,7 @@ function sweepFakes() {
   } catch { /* nothing matched */ }
 }
 
-after(() => {
-  for (const pid of ownedPids) killTreeIfAlive(pid);
-  sweepFakes();
-});
+after(sweepFakes);
 
 function script(name, body) {
   const p = join(FAKE_DIR, name);
@@ -110,7 +106,7 @@ function script(name, body) {
 const SPAWN_GRANDCHILD = `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const gc = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: false, stdio: "inherit", windowsHide: true });
+const gc = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", __dirname], { detached: false, stdio: "inherit", windowsHide: true });
 fs.writeFileSync(process.env.PP_TEST_PIDFILE, JSON.stringify({ parent: process.pid, grandchild: gc.pid }));
 `;
 // parent spawns a grandchild (stdio inherited) then idles forever
@@ -228,7 +224,6 @@ test("timeout through a .cmd/sh shim also kills the tree and resolves promptly",
 // ── (2) a process the call did not start is untouched ──────────────────────
 test("a sibling process the call did not start survives the timeout", HARD, async () => {
   const sibling = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
-  ownedPids.add(sibling.pid);
   try {
     await untilPremise("sibling", async (timeoutMs) => {
       const { pidFile, t0 } = await runFake(WITH_GRANDCHILD, { timeout_ms: timeoutMs });
@@ -236,7 +231,7 @@ test("a sibling process the call did not start survives the timeout", HARD, asyn
     });
     assert.ok(alive(sibling.pid), "sibling must still be alive after the timeout fired");
   } finally {
-    killTreeIfAlive(sibling.pid);
+    killRunningTree(sibling);
   }
   assert.ok(await waitDead(sibling.pid), "sibling cleaned up");
 });
@@ -355,7 +350,7 @@ test("settle deadline: execa never settles after the kill -> bounded 124, stream
       const premise = readyBefore(r.pidFile, r.t0, timeoutMs);
       // nothing killed the fake: end it now, by handle, whether or not it has
       // written its pids yet
-      if (!premise) killTreeIfAlive(children.at(-1).pid);
+      if (!premise) killRunningTree(children.at(-1));
       return { ...r, timeoutMs, premise };
     });
     assert.ok(wall >= timeoutMs, `resolved too early (${wall} ms)`);
@@ -372,7 +367,7 @@ test("settle deadline: execa never settles after the kill -> bounded 124, stream
     cliRunner._setTreeKillForTest(null);
     cliRunner._setChildSettleForTest(null);
     // the fake was deliberately left running
-    for (const child of children) killTreeIfAlive(child.pid);
+    for (const child of children) killRunningTree(child);
   }
 });
 
@@ -413,19 +408,14 @@ test("(b) no kill is issued for a pid after its exit event has fired", HARD, asy
 
     // direct child exits at once but a grandchild holds the pipes open: the
     // exit event has fired when the timeout does, so the pid must not be signalled
-    const { run, wall, pidFile, timeoutMs } = await untilPremise("orphaning exit", async (timeoutMs) => {
-      const r = await runExiting(ORPHANING, timeoutMs);
-      if (!r.premise && existsSync(r.pidFile)) killTreeIfAlive(readPids(r.pidFile).grandchild);
-      return r;
-    });
-    const pids = readPids(pidFile);
+    const { run, wall, timeoutMs } = await untilPremise("orphaning exit", (timeoutMs) => runExiting(ORPHANING, timeoutMs));
     try {
       assert.deepEqual(kills, [], "no kill for a pid whose exit event already fired");
       assert.ok(wall >= timeoutMs, `the timer must have fired while the pipes were held (${wall} ms)`);
       assert.ok(wall < timeoutMs + SLACK_MS, `still resolves (${wall} ms)`);
       assert.equal(run.attempts.length, 1);
     } finally {
-      killTreeIfAlive(pids.grandchild);
+      sweepFakes(); // the detached grandchild
     }
   } finally {
     cliRunner._setTreeKillForTest(null);
