@@ -61,6 +61,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -508,13 +509,38 @@ it("this file never reads .claude/settings.json (only settings.template.json)", 
   assert.ok(TEMPLATE_PATH.endsWith("settings.template.json"), "TEMPLATE_PATH must resolve to the template, not the generated file");
 });
 
+// "Near-instant" without measuring machine contention (#115). The wall time of
+// an import on a loaded host says how busy the host is, so the cost is the CPU
+// time this process spends, and blocking on another process -- the slow I/O a
+// module could do at load -- is refused outright. The wall ceiling only stops
+// an import that hangs.
 let listHookHandlers;
 await itAsync("dispatcher.js imports cleanly with no side effects (no hook run, no process.exit, no DB touch)", async () => {
+  const childProcess = createRequire(import.meta.url)("node:child_process");
+  const originals = {};
+  const launched = [];
+  for (const fn of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
+    originals[fn] = childProcess[fn];
+    childProcess[fn] = (...args) => { launched.push(fn); return originals[fn](...args); };
+  }
+  syncBuiltinESMExports();
+  let mod;
+  let cpuMs;
   const before = Date.now();
-  const mod = await import(pathToFileURL(join(DIST, "hooks", "dispatcher.js")).href);
+  try {
+    const cpuBefore = process.cpuUsage();
+    mod = await import(pathToFileURL(join(DIST, "hooks", "dispatcher.js")).href);
+    const cpu = process.cpuUsage(cpuBefore);
+    cpuMs = (cpu.user + cpu.system) / 1000;
+  } finally {
+    Object.assign(childProcess, originals);
+    syncBuiltinESMExports();
+  }
   assert.equal(typeof mod.listHookHandlers, "function", "listHookHandlers must be exported");
-  assert.ok(Date.now() - before < 5000, "import must be near-instant (no blocking I/O at module scope)");
   listHookHandlers = mod.listHookHandlers;
+  assert.deepEqual(launched, [], "import must not start a process at module scope");
+  assert.ok(cpuMs < 5000, `import must be near-instant, used ${Math.round(cpuMs)} ms of CPU`);
+  assert.ok(Date.now() - before < 60_000, "import must not block on I/O at module scope");
 });
 
 const EXPECTED_IMPLEMENTED = [

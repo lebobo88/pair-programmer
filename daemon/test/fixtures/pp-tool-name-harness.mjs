@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { setIsolatedProcessEnv, isolatedChildEnv } from "./isolated-env.mjs";
+import { setIsolatedProcessEnv, isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./isolated-env.mjs";
 import { FORMS, shared, suffix, MIXED } from "../../../scripts/lib/pp-tool-name-tables.mjs";
 
 export const FIXTURES = dirname(fileURLToPath(import.meta.url));
@@ -50,7 +50,7 @@ export function runHook(event, name, payload, adjustEnv) {
     const child = execFile(
       process.execPath,
       [join(DIST, "index.js"), "hook", event, name],
-      { env, encoding: "utf8", timeout: 60_000 },
+      { env, encoding: "utf8", timeout: HOOK_CHILD_TIMEOUT_MS },
       (err, stdout, stderr) => (err ? reject(err) : resolve({ stdout, stderr })),
     );
     child.stdin.end(JSON.stringify(payload));
@@ -108,10 +108,13 @@ export function defineBranchTests(branch) {
     }
   };
   const label = `${branch.name} (${server}__${branch.tool})`;
+  // One test starts a hook process per name, which under a loaded full suite
+  // outlasts the runner's 180 s default (pair-programmer#120).
+  const budget = { timeout: 10 * 60_000 };
 
-  test(`${label}: all four forms take the branch`, () =>
+  test(`${label}: all four forms take the branch`, budget, () =>
     check(FORMS.map((form) => `${form}${server}__${branch.tool}`), true));
 
-  test(`${label}: lookalikes take the non-pp path`, () =>
+  test(`${label}: lookalikes take the non-pp path`, budget, () =>
     check([...shared(server, branch.tool), ...branch.lookalikes(server, branch.tool)], false));
 }
