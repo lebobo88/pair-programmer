@@ -91,17 +91,17 @@
     "pp_harness": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ensure-daemon.mjs", "mcp"]
     },
     "pp_codex": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp-codex"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ensure-daemon.mjs", "mcp-codex"]
     },
     "pp_agy": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js", "mcp-agy"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/ensure-daemon.mjs", "mcp-agy"]
     }
   }
 }

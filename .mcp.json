@@ -1,5 +1,5 @@
 {
-  "_comment": "Project-scoped MCP servers. CLAUDE_PLUGIN_ROOT is unset in project scope, so ${CLAUDE_PLUGIN_ROOT:-.} falls back to '.', the project root Claude Code launches from. Claude Code does not substitute the plugin root into the ':-' form, so .claude-plugin/plugin.json redeclares these servers with ${CLAUDE_PLUGIN_ROOT}; keep the two lists in step. Build first: `cd daemon && npm install && npm run build`.",
+  "_comment": "Project-scoped MCP servers. CLAUDE_PLUGIN_ROOT is unset in project scope, so ${CLAUDE_PLUGIN_ROOT:-.} falls back to '.', the project root Claude Code launches from. Claude Code does not substitute the plugin root into the ':-' form, so .claude-plugin/plugin.json redeclares these servers with ${CLAUDE_PLUGIN_ROOT} through scripts/ensure-daemon.mjs, which builds the daemon on first start; keep the two lists in step. Build first: `cd daemon && npm install && npm run build`.",
   "mcpServers": {
     "pp_harness": {
       "type": "stdio",

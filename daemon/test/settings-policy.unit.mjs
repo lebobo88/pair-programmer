@@ -199,8 +199,12 @@ const PP_TOKEN_RE = /\bPP_[A-Z0-9]+(?:_[A-Z0-9]+)*\b/g;
 //      mirror, always as a shell `$PP_BROWSER_ENGINE` reference, never as a
 //      `process.env.PP_BROWSER_ENGINE` in daemon/src (confirmed absent from
 //      the derived read-set above).
+//      `PP_UNBUILT_GUARDS` is read by scripts/ensure-daemon.mjs, the plugin
+//      launcher that runs before daemon/src is built (pair-programmer#119);
+//      ensure-daemon.unit.mjs proves it is read.
 const KNOWN_NON_DAEMON_PP_VARS = new Set([
   "PP_BROWSER_ENGINE",
+  "PP_UNBUILT_GUARDS",
 ]);
 //  (b) Flags explicitly documented as REMOVED/NEVER-EXISTED, mentioned only
 //      to warn a future reader off reintroducing them -- PROJECT_MASTER.md

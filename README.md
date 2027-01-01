@@ -210,7 +210,7 @@ Installs as a Copilot CLI plugin for the current user. Re-run after `git pull` (
 
 ### Option D: Claude Code plugin
 
-`.claude-plugin/plugin.json` packages the agents, the `/pp:*` commands, the skills and `hooks/hooks.json` as a Claude Code plugin. The hooks run `daemon/dist/index.js` from the plugin root, so build the daemon first (see [Build](#build)).
+`.claude-plugin/plugin.json` packages the agents, the `/pp:*` commands, the skills and `hooks/hooks.json` as a Claude Code plugin. No manual build is needed: the plugin's MCP servers and command hooks start through `scripts/ensure-daemon.mjs`, which builds the daemon on first start. The host needs Node 26 with npm on `PATH`, and network access (or a warm npm cache) for that first build.
 
 ```bash
 claude --plugin-dir /path/to/pair-programmer
@@ -218,11 +218,31 @@ claude --plugin-dir /path/to/pair-programmer
 
 **Use this or the user-scope install (Option A), not both.** With the plugin alongside an existing `~/.claude/commands/pp` symlink, commands may show twice.
 
+**Build on first start (pair-programmer#119).** A plugin install is a git clone, so it has no `daemon/dist` or `daemon/node_modules`.
+
+- **When it builds.** If either is missing, or the lockfile or plugin version changed since the launcher last built, it runs `npm ci` and `npm run build` in `daemon/`. A checkout you built by hand is never rebuilt. The build holds a lock, runs detached so it survives the process that started it, and logs to `daemon/.pp-build.log`.
+- **MCP servers** answer the handshake at once with no tools, then send `notifications/tools/list_changed` when the build finishes and the real server takes over. The build took about 30 to 40 s on a Windows test machine, longer than Claude Code's 30 s [connect timeout](https://code.claude.com/docs/en/mcp), and a plugin server that fails to connect is [skipped for 15 minutes](https://code.claude.com/docs/en/errors). For that first session the server's own instructions are not loaded, and a tool call made before the build ends returns "still building".
+- **Guard hooks fail closed.** Every `PreToolUse` command hook (destructive shell, secrets, sandbox policy, active run, vendor matrix, validator gate, RFC 2119) waits up to 18 s for a running build, then runs the real guard. If the daemon is still not ready, or the build failed, it exits 2 and **the tool call is blocked**. That covers shell commands and file writes in every project where the plugin is enabled.
+- **Other command hooks fail open.** `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` start the build, exit 0 and do nothing. Session start shows a notice.
+- **After a failed build,** hooks do not retry the build for 15 minutes; guards stay closed throughout.
+- **`mcp_tool` hooks** may report a non-blocking error until the build finishes.
+
+**Recovering from a failed build.** None of these needs a tool that pp guards:
+
+1. Read `daemon/.pp-build.log` under the plugin's install directory and fix the cause (the block message prints the path).
+2. Retry: reconnect a pp server in `/mcp`, or run the printed `node ".../scripts/ensure-daemon.mjs" --build` in your own terminal.
+3. Or turn pp off from a terminal: `claude plugin disable pp`. A plugin that depends on pp, such as Hydra, is affected too.
+4. Or start Claude Code with `PP_UNBUILT_GUARDS=allow` in its environment. Guards are then skipped, with a notice, only while the daemon is unbuilt; any other value keeps them closed. Do not leave it set.
+
+Why not another mechanism: Claude Code's own [dependency install](https://code.claude.com/docs/en/plugins/loading) only covers a `package.json` at the plugin root, stops at 60 s and does not compile TypeScript, and a [`Setup` hook](https://code.claude.com/docs/en/hooks) does not run on every launch; the hooks reference recommends installing on first use. The build stays in the plugin root rather than [`${CLAUDE_PLUGIN_DATA}`](https://code.claude.com/docs/en/plugins-reference) because Claude Code copies each version to its own directory and `dist` reads repo files beside it.
+
+To check an install end to end (needs network): `RUN_INSTALL_ACCEPTANCE=1 node --test test/plugin-install.acceptance.mjs` in `daemon/`.
+
 **Why the plugin is named `pp`.** Claude Code namespaces plugin commands as `/<plugin-name>:<command>`, so `pp` keeps the `/pp:*` commands operators already use through the `~/.claude/commands/pp` symlink. `pair-programmer` would rename every command. The root `plugin.json` is the Copilot manifest, which belongs to a separate system with its own namespace. The `forge` commands are listed file by file and therefore appear as `/pp:<basename>` too (for example `/pp:summon`), so `pp` and `forge` command files must not share a basename.
 
-**MCP servers.** The plugin ships `pp_harness`, `pp_codex` and `pp_agy`, declared in the manifest with commands resolved from the plugin root (`${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js`). The root `.mcp.json` declares the same three for project scope using `${CLAUDE_PLUGIN_ROOT:-.}`. The manifest entries are needed because Claude Code (checked with 2.1.358) also auto-loads that file for the plugin, but resolves the `:-.` form to `.`; the same-named manifest entries replace it. Keep the two lists in step. Hydra sessions also get pp through the Hydra gateway, so running both may duplicate servers (tracked in Hydra#273).
+**MCP servers.** The plugin ships `pp_harness`, `pp_codex` and `pp_agy`, declared in the manifest with commands resolved from the plugin root (`${CLAUDE_PLUGIN_ROOT}/scripts/ensure-daemon.mjs`). The root `.mcp.json` declares the same three for project scope using `${CLAUDE_PLUGIN_ROOT:-.}`. The manifest entries are needed because Claude Code (checked with 2.1.358) also auto-loads that file for the plugin, but resolves the `:-.` form to `.`; the same-named manifest entries replace it. Keep the two lists in step. Hydra sessions also get pp through the Hydra gateway, so running both may duplicate servers (tracked in Hydra#273).
 
-**Hooks.** The tracked project-scope source is `.claude/settings.template.json` (`.claude/settings.json` is a git-ignored rendering of it). `hooks/hooks.json` mirrors the template's `command` and `mcp_tool` hooks, changing only the daemon path and the `mcp_tool` server name: a plugin's own server is addressed as `plugin:pp:pp_harness` ([hooks reference, "MCP tool hook fields"](https://code.claude.com/docs/en/hooks)).
+**Hooks.** The tracked project-scope source is `.claude/settings.template.json` (`.claude/settings.json` is a git-ignored rendering of it). `hooks/hooks.json` mirrors the template's `command` and `mcp_tool` hooks, changing only the daemon path (to the launcher) and the `mcp_tool` server name: a plugin's own server is addressed as `plugin:pp:pp_harness` ([hooks reference, "MCP tool hook fields"](https://code.claude.com/docs/en/hooks)).
 
 **Known limitation.** Claude Code names the plugin's MCP tools `mcp__plugin_pp_<server>__<tool>`. The mirrored `mcp__pp_*` matchers, and the daemon's own tool-name checks, still use the project-scope names. Hooks with such a matcher (9 of the 16 `mcp_tool` hooks, plus some `command` hooks) therefore do not fire for the plugin's own tools.
 
