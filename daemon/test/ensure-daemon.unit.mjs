@@ -8,7 +8,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 } from "node:fs";
@@ -28,7 +28,25 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
-const ENTRY = 'process.stdout.write(`daemon ${process.argv.slice(2).join(" ")}\\n`);\n';
+// The stand-in daemon: prints its argv, and as an MCP server lists one tool
+// named after its command, refusing to before it has been initialized.
+const ENTRY = `
+const args = process.argv.slice(2);
+process.stdout.write("daemon " + args.join(" ") + "\\n");
+let initialized = false;
+let buffer = "";
+if (args[0].startsWith("mcp")) process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (let nl; (nl = buffer.indexOf("\\n")) >= 0; buffer = buffer.slice(nl + 1)) {
+    const { id, method } = JSON.parse(buffer.slice(0, nl));
+    if (method === "notifications/initialized") initialized = true;
+    if (id === undefined) continue;
+    const tools = initialized ? [{ name: args[0] }] : [];
+    const result = method === "tools/list" ? { tools } : { serverInfo: { name: "real" } };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+  }
+});
+`;
 
 // Logs each call; `ci` makes node_modules, `run build` writes dist. FAKE_MS
 // slows `ci` and FAKE_FAIL fails it.
@@ -102,11 +120,65 @@ async function until(condition, ms = 30_000) {
   }
 }
 
-test("a missing dist triggers the build, then serves", () => {
+/** An MCP client on the launcher's stdio, which stays open until `close`. */
+function client(root, command, env = fakeEnv(root)) {
+  const child = spawn(process.execPath, [join(root, "scripts", "ensure-daemon.mjs"), command], {
+    env,
+    timeout: 60_000,
+  });
+  const received = [];
+  let stdout = "";
+  let stderr = "";
+  let id = 0;
+  child.stderr.on("data", (d) => (stderr += d));
+  child.stdout.on("data", (d) => {
+    stdout += d;
+    for (let nl; (nl = stdout.indexOf("\n")) >= 0; stdout = stdout.slice(nl + 1)) {
+      const line = stdout.slice(0, nl);
+      if (line.startsWith("{")) received.push(JSON.parse(line));
+    }
+  });
+  const send = (message) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  const exit = new Promise((done) => child.on("close", done));
+  return {
+    received,
+    exit,
+    stderr: () => stderr,
+    notify: (method) => send({ method }),
+    async request(method, params) {
+      const mine = ++id;
+      send({ id: mine, method, params });
+      await until(() => received.some((m) => m.id === mine));
+      return received.find((m) => m.id === mine);
+    },
+    close() {
+      child.stdin.end();
+      return exit;
+    },
+  };
+}
+/** Runs the launcher until it exits by itself, without closing its stdin. */
+async function failing(root, env) {
+  const c = client(root, "mcp", env);
+  return { status: await c.exit, stderr: c.stderr(), received: c.received };
+}
+
+test("a missing dist triggers the build; the handshake does not wait for it", async () => {
   const root = plugin();
-  const out = launch(root, ["mcp"]);
-  assert.equal(out.status, 0, out.stderr);
-  assert.equal(out.stdout, "daemon mcp\n", "stdout carries only the daemon's output");
+  const c = client(root, "mcp", fakeEnv(root, { FAKE_MS: "3000" }));
+  const started = Date.now();
+  const init = await c.request("initialize", { protocolVersion: "2025-06-18" });
+  assert.ok(Date.now() - started < 2500, "answered before the 3 s build could finish");
+  assert.equal(init.result.protocolVersion, "2025-06-18");
+  assert.equal(init.result.serverInfo.name, "pp_harness");
+  c.notify("notifications/initialized");
+  assert.deepStrictEqual((await c.request("tools/list")).result.tools, []);
+  assert.match((await c.request("tools/call", { name: "x" })).error.message, /still building/);
+
+  await until(() => c.received.some((m) => m.method === "notifications/tools/list_changed"));
+  assert.deepStrictEqual((await c.request("tools/list")).result.tools, [{ name: "mcp" }]);
+  assert.equal(c.received.filter((m) => m.result?.serverInfo).length, 1, "the replayed initialize is not echoed");
+  assert.equal(await c.close(), 0);
   assert.deepStrictEqual(calls(root), ["ci", "run"]);
 });
 
@@ -121,14 +193,14 @@ test("a present dist skips the build (development checkout, no stamp)", () => {
 
 test("a second start does not rebuild; a new lockfile or version does", () => {
   const root = plugin();
-  launch(root, ["mcp"]);
-  launch(root, ["mcp"]);
+  launch(root, ["--build"]);
+  launch(root, ["--build"]);
   assert.equal(calls(root).length, 2);
   writeFileSync(join(paths(root).daemon, "package-lock.json"), '{"changed":1}');
-  launch(root, ["mcp"]);
+  launch(root, ["--build"]);
   assert.equal(calls(root).length, 4);
   writeFileSync(join(root, ".claude-plugin", "plugin.json"), '{"version":"1.0.1"}');
-  launch(root, ["mcp"]);
+  launch(root, ["--build"]);
   assert.equal(calls(root).length, 6);
 });
 
@@ -141,7 +213,6 @@ test("an interrupted build is not ready, though dist and node_modules exist", ()
 test("the lock prevents a double build", async () => {
   const root = plugin();
   const env = fakeEnv(root, { FAKE_MS: "1500" });
-  const { spawn } = await import("node:child_process");
   const codes = await Promise.all(
     [1, 2, 3].map(
       () =>
@@ -170,19 +241,19 @@ test("a held lock is refused; a dead owner's lock is taken over", () => {
   again();
 });
 
-test("a missing npm is a clear error and a non-zero exit", () => {
+test("a missing npm is a clear error and a non-zero exit", async () => {
   const root = plugin();
   const empty = join(scratch, "empty");
   mkdirSync(empty, { recursive: true });
-  const out = launch(root, ["mcp"], envWith([empty]));
-  assert.notEqual(out.status, 0);
+  const out = await failing(root, envWith([empty]));
+  assert.equal(out.status, 1);
   assert.match(out.stderr, /npm was not found on PATH/);
-  assert.equal(out.stdout, "");
+  assert.deepStrictEqual(out.received, []);
 });
 
-test("a failed build is reported, is not ready, and releases the lock", () => {
+test("a failed build is reported, is not ready, and releases the lock", async () => {
   const root = plugin();
-  const out = launch(root, ["mcp"], fakeEnv(root, { FAKE_FAIL: "1" }));
+  const out = await failing(root, fakeEnv(root, { FAKE_FAIL: "1" }));
   assert.equal(out.status, 1);
   assert.match(out.stderr, /`npm ci` failed/);
   assert.equal(isReady(root), false);
@@ -204,7 +275,7 @@ test("a hook does not wait for the build: it says so, exits 0 and starts one", a
 
 test("after a failed build a hook neither rebuilds nor blocks; other hooks stay quiet", () => {
   const root = plugin();
-  launch(root, ["mcp"], fakeEnv(root, { FAKE_FAIL: "1" }));
+  launch(root, ["--build"], fakeEnv(root, { FAKE_FAIL: "1" }));
   assert.deepStrictEqual(calls(root), ["ci"]);
   const guard = launch(root, ["hook", "PreToolUse", "enforce-no-secrets"]);
   assert.equal(guard.status, 0);
