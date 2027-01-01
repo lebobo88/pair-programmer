@@ -23,6 +23,8 @@ const PAYLOAD = JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -
 
 // Longer than a node cold start plus the old 200 ms give-up.
 const LATE_MS = 4_000;
+// One per second: far longer than the 12 s total cap plus a slow node start.
+const TRICKLE_BYTES = 60;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,6 +68,26 @@ describe("CLI hook stdin", () => {
     const r = await runGate((stdin) => { open = stdin; stdin.write(PAYLOAD); });
     open.destroy();
     assert.equal(r.denied, true, `got ${r.raw || "(allowed)"}`);
+  });
+
+  test("a trickled payload that never completes is cut off by the total cap", async () => {
+    // One byte a second keeps re-arming the idle timer, so only the total cap
+    // can end the read while the sender is still going.
+    let stillSending = true;
+    let timer;
+    const r = await runGate((stdin) => {
+      let sent = 0;
+      stdin.write("{");
+      timer = setInterval(() => {
+        if (++sent < TRICKLE_BYTES) { stdin.write(" "); return; }
+        stillSending = false;
+        clearInterval(timer);
+        stdin.end();
+      }, 1_000);
+    });
+    clearInterval(timer);
+    assert.equal(stillSending, true, "the hook must stop reading while the sender is still trickling");
+    assert.equal(r.code, 0);
   });
 
   test("a host that sends nothing and never closes stdin does not hang the hook", async () => {

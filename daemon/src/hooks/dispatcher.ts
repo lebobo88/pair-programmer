@@ -238,10 +238,15 @@ export { normalizeHookInput };
  * How long a CLI hook waits on a stdin that is silent and never closed. This is
  * a hang guard, NOT a delivery budget: on a loaded host the payload can arrive
  * seconds after the hook starts, and judging `{}` instead of it makes every
- * blocking gate fail open (pair-programmer#120). Below the shortest declared
- * hook timeout.
+ * blocking gate fail open (pair-programmer#120).
  */
 const STDIN_IDLE_MS = 10_000;
+/**
+ * Cap on the whole read, so a sender that trickles bytes cannot keep re-arming
+ * the idle timer. The shortest declared hook timeout is 20 s
+ * (.claude/hook-timeouts.json); this leaves 8 s for node start and the handler.
+ */
+const STDIN_TOTAL_MS = 12_000;
 
 function isCompleteJsonObject(text: string): boolean {
   const t = text.trim();
@@ -249,13 +254,29 @@ function isCompleteJsonObject(text: string): boolean {
   try { JSON.parse(t); return true; } catch { return false; }
 }
 
-/** Resolves on EOF, on a complete JSON payload, or after STDIN_IDLE_MS of silence. */
+/**
+ * Resolves on EOF, on a complete JSON payload, after STDIN_IDLE_MS of silence,
+ * or STDIN_TOTAL_MS after the read began; then releases stdin.
+ */
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return "";
   return await new Promise<string>((resolve) => {
     let buf = "";
     let idle: ReturnType<typeof setTimeout> | undefined;
-    const done = (): void => { clearTimeout(idle); resolve(buf); };
+    const onData = (c: string): void => {
+      buf += c;
+      if (isCompleteJsonObject(buf)) done();
+      else arm();
+    };
+    const done = (): void => {
+      clearTimeout(idle);
+      clearTimeout(total);
+      process.stdin.off("data", onData).off("end", done).off("error", done);
+      process.stdin.destroy(); // an open pipe would hold the event loop
+      resolve(buf);
+    };
+    // setImmediate: as for the idle timer, read what is already queued first.
+    const total = setTimeout(() => setImmediate(done), STDIN_TOTAL_MS);
     const arm = (): void => {
       clearTimeout(idle);
       idle = setTimeout(() => {
@@ -266,11 +287,7 @@ async function readStdin(): Promise<string> {
       }, STDIN_IDLE_MS);
     };
     process.stdin.setEncoding("utf8");
-    process.stdin.on("data", c => {
-      buf += c;
-      if (isCompleteJsonObject(buf)) done();
-      else arm();
-    });
+    process.stdin.on("data", onData);
     process.stdin.on("end", done);
     process.stdin.on("error", done);
     arm();
