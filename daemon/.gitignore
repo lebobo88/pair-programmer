@@ -8,3 +8,5 @@ dist/
 test/.artifact-validators-runtime/
 .harness/
 .hydra/
+# Written by scripts/ensure-daemon.mjs when it builds on first start (pp#119).
+.pp-build*

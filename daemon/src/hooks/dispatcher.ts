@@ -243,10 +243,29 @@ export { normalizeHookInput };
 const STDIN_IDLE_MS = 10_000;
 /**
  * Cap on the whole read, so a sender that trickles bytes cannot keep re-arming
- * the idle timer. The shortest declared hook timeout is 20 s
- * (.claude/hook-timeouts.json); this leaves 8 s for node start and the handler.
+ * the idle timer.
  */
 const STDIN_TOTAL_MS = 12_000;
+/**
+ * The read must also end in time for the host's hook timeout: a timed-out
+ * PreToolUse hook does not block. The launcher may already have spent most of it
+ * waiting for a build (scripts/ensure-daemon.mjs), so the deadline is counted
+ * from process start. 30 s is the timeout of every PreToolUse command hook in
+ * hooks/hooks.json; 20 s is the shortest declared anywhere. The reserve covers
+ * what process.uptime() cannot see (the host's shell and node start) and the
+ * handler and exit after the read. The floor reads an already queued payload.
+ */
+export const GUARD_HOOK_TIMEOUT_MS = 30_000;
+const OTHER_HOOK_TIMEOUT_MS = 20_000;
+export const HOOK_RESERVE_MS = 8_000;
+export const STDIN_MIN_MS = 1_000;
+
+/** Exported for tests; `uptimeSec` is injectable so the budget can be asserted exactly. */
+export function stdinTotalMs(event: string, uptimeSec: number = process.uptime()): number {
+  const timeout = event === "PreToolUse" ? GUARD_HOOK_TIMEOUT_MS : OTHER_HOOK_TIMEOUT_MS;
+  const left = timeout - HOOK_RESERVE_MS - uptimeSec * 1000;
+  return Math.max(STDIN_MIN_MS, Math.min(STDIN_TOTAL_MS, left));
+}
 
 function isCompleteJsonObject(text: string): boolean {
   const t = text.trim();
@@ -256,9 +275,9 @@ function isCompleteJsonObject(text: string): boolean {
 
 /**
  * Resolves on EOF, on a complete JSON payload, after STDIN_IDLE_MS of silence,
- * or STDIN_TOTAL_MS after the read began; then releases stdin.
+ * or `totalMs` after the read began; then releases stdin.
  */
-async function readStdin(): Promise<string> {
+async function readStdin(totalMs: number): Promise<string> {
   if (process.stdin.isTTY) return "";
   return await new Promise<string>((resolve) => {
     let buf = "";
@@ -276,7 +295,7 @@ async function readStdin(): Promise<string> {
       resolve(buf);
     };
     // setImmediate: as for the idle timer, read what is already queued first.
-    const total = setTimeout(() => setImmediate(done), STDIN_TOTAL_MS);
+    const total = setTimeout(() => setImmediate(done), totalMs);
     const arm = (): void => {
       clearTimeout(idle);
       idle = setTimeout(() => {
@@ -1816,7 +1835,7 @@ export async function runHookDispatcher(args: string[]): Promise<void> {
     console.error(`[pp] unknown hook ${event}/${name}; allowing.`);
     process.exit(0);
   }
-  const stdin = await readStdin();
+  const stdin = await readStdin(stdinTotalMs(event));
   let input: HookInput = {};
   try { input = normalizeHookInput(stdin ? JSON.parse(stdin) : {}); } catch { /* ignore */ }
   try {

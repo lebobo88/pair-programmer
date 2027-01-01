@@ -19,7 +19,7 @@ it("plugin hooks mirror the template, targeting the plugin-scoped pp_harness ser
   for (const groups of Object.values(expected)) {
     for (const hook of groups.flatMap((g) => g.hooks)) {
       if (hook.type === "command") {
-        hook.command = hook.command.replace("__PP_DAEMON__", "${CLAUDE_PLUGIN_ROOT}/daemon/dist/index.js");
+        hook.command = hook.command.replace("__PP_DAEMON__", "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-daemon.mjs");
       } else if (hook.type === "mcp_tool") {
         assert.ok(plugin.mcpServers[hook.server], `plugin does not ship MCP server ${hook.server}`);
         hook.server = `plugin:${plugin.name}:${hook.server}`;
