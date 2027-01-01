@@ -85,7 +85,9 @@ function installHangingAgyShim() {
   return {
     cleanup() {
       process.env.PATH = prevPath;
-      rmSync(dir, { recursive: true, force: true });
+      // The timed-out cmd.exe may still be exiting, and it re-opens agy.cmd on
+      // every loop turn: Windows answers EPERM until it is gone (#120).
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     },
   };
 }

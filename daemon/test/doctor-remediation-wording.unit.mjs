@@ -220,7 +220,7 @@ function installHangingVendorShims() {
       // reaped any spawned shim process (that's what's under test), but kill
       // by path reference too so a regression can't leak past this test.
       killAnyProcessReferencing(dir);
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     },
   };
 }
@@ -265,7 +265,7 @@ function installFastUnconfiguredVendorShims() {
       for (const [k, v] of Object.entries(prevEnvVars)) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       rmSync(isolatedHome, { recursive: true, force: true });
     },
   };
