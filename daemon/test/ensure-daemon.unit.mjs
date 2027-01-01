@@ -18,13 +18,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LAUNCHER = join(ROOT, "scripts", "ensure-daemon.mjs");
-const { buildKey, isReady, paths, tryLock } = await import(pathToFileURL(LAUNCHER).href);
+const { buildKey, isLocked, isReady, paths, tryLock } =await import(pathToFileURL(LAUNCHER).href);
 
 const scratch = mkdtempSync(join(tmpdir(), "pp-ensure-daemon-"));
 const builtRoots = [];
 after(async () => {
   // Detached builders may outlive their hook; let them finish before removal.
-  for (const root of builtRoots) await until(() => !existsSync(paths(root).lock));
+  for (const root of builtRoots) await until(() => !existsSync(paths(root).log) || !isLocked(root)).catch(() => {});
   rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
@@ -94,7 +94,9 @@ function plugin({ built = false } = {}) {
 }
 
 function envWith(pathDirs, extra = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"));
+  // The operator's own guard settings must not change what is tested.
+  const drop = ["PATH", "PP_UNBUILT_GUARDS", "PP_GUARD_WAIT_MS"];
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !drop.includes(k.toUpperCase())));
   return { ...env, PATH: pathDirs.join(delimiter), ...extra };
 }
 const fakeEnv = (root, extra) =>
@@ -226,19 +228,88 @@ test("the lock prevents a double build", async () => {
   assert.deepStrictEqual(calls(root), ["ci", "run"]);
 });
 
-test("a held lock is refused; a dead owner's lock is taken over", () => {
+const deadPid = () => spawnSync(process.execPath, ["-e", ""], { timeout: 30_000 }).pid;
+/** Writes lock generation `gen` as owned by `owner`. */
+function lockedBy(root, gen, owner) {
+  mkdirSync(paths(root).lock, { recursive: true });
+  writeFileSync(join(paths(root).lock, String(gen)), JSON.stringify({ token: "x", at: Date.now(), ...owner }));
+}
+
+test("a held lock is refused; released, dead and over-age locks are taken over", () => {
   const root = plugin();
-  const release = tryLock(root);
-  assert.ok(release);
+  const first = tryLock(root);
+  assert.equal(first.gen, 1);
   assert.equal(tryLock(root), null);
-  release();
-  const dead = spawnSync(process.execPath, ["-e", ""], { timeout: 30_000 }).pid;
-  mkdirSync(paths(root).lock);
-  writeFileSync(join(paths(root).lock, "owner.json"), JSON.stringify({ pid: dead, token: "x", at: Date.now() }));
-  assert.equal(tryLock(root), null, "the first call clears the stale lock");
-  const again = tryLock(root);
-  assert.ok(again);
-  again();
+  first();
+  assert.equal(isLocked(root), false);
+  lockedBy(root, 2, { pid: deadPid() });
+  assert.equal(tryLock(root).gen, 3);
+  lockedBy(root, 3, { pid: process.pid, at: Date.now() - 46 * 60_000 });
+  const successor = tryLock(root);
+  assert.equal(successor.gen, 4);
+  first();
+  assert.equal(isLocked(root), true, "a superseded owner's release leaves the new lock held");
+  successor();
+});
+
+// Each contender waits for the "go" file, tries once, reports the generation it
+// got (0 for none) and stays alive, so the winner's lock stays live.
+const CONTENDER = join(scratch, "contender.mjs");
+writeFileSync(
+  CONTENDER,
+  `
+import { existsSync } from "node:fs";
+const { tryLock } = await import(${JSON.stringify(pathToFileURL(LAUNCHER).href)});
+const [root, go] = process.argv.slice(2);
+process.stdout.write("ready\\n");
+while (!existsSync(go));
+process.stdout.write((tryLock(root)?.gen ?? 0) + "\\n");
+process.stdin.resume();
+`,
+);
+
+async function contend(root, count) {
+  const go = join(root, "go");
+  rmSync(go, { force: true });
+  const children = Array.from({ length: count }, () => {
+    const child = spawn(process.execPath, [CONTENDER, root, go], { timeout: 60_000 });
+    child.out = "";
+    child.stdout.on("data", (d) => (child.out += d));
+    return child;
+  });
+  await until(() => children.every((c) => c.out.startsWith("ready")));
+  writeFileSync(go, "");
+  await until(() => children.every((c) => c.out.split("\n").length > 2));
+  const won = children.map((c) => Number(c.out.split("\n")[1])).filter(Boolean);
+  await Promise.all(children.map((c) => new Promise((done) => (c.on("close", done), c.stdin.end()))));
+  return won;
+}
+
+test("concurrent contenders: one owner of a free lock, one successor of a stale one", async () => {
+  for (let round = 0; round < 3; round++) {
+    const free = plugin();
+    assert.deepStrictEqual(await contend(free, 6), [1], `free, round ${round}`);
+    // The winner has exited, so its lock is stale now.
+    assert.deepStrictEqual(await contend(free, 6), [2], `stale, round ${round}`);
+  }
+});
+
+test("a failure is retried by a later start, not by those that were waiting on it", () => {
+  const root = plugin();
+  const fail = fakeEnv(root, { FAKE_FAIL: "1" });
+  assert.equal(launch(root, ["--build", "--after=0"], fail).status, 1);
+  assert.equal(launch(root, ["--build", "--after=0"], fail).status, 1);
+  assert.deepStrictEqual(calls(root), ["ci"], "a sibling that started before the failure does not repeat it");
+  assert.equal(launch(root, ["--build"], fail).status, 1);
+  assert.deepStrictEqual(calls(root), ["ci", "ci"], "a new start does retry");
+});
+
+test("three servers started together run one failing build", async () => {
+  const root = plugin();
+  const env = fakeEnv(root, { FAKE_FAIL: "1", FAKE_MS: "2000" });
+  const servers = ["mcp", "mcp-codex", "mcp-agy"].map((command) => client(root, command, env));
+  assert.deepStrictEqual(await Promise.all(servers.map((s) => s.exit)), [1, 1, 1]);
+  assert.deepStrictEqual(calls(root), ["ci"]);
 });
 
 test("a missing npm is a clear error and a non-zero exit", async () => {
@@ -257,34 +328,92 @@ test("a failed build is reported, is not ready, and releases the lock", async ()
   assert.equal(out.status, 1);
   assert.match(out.stderr, /`npm ci` failed/);
   assert.equal(isReady(root), false);
-  assert.equal(existsSync(paths(root).lock), false);
+  assert.equal(isLocked(root), false);
 });
 
-test("a hook does not wait for the build: it says so, exits 0 and starts one", async () => {
+// Every command hook the plugin wires, as [event, name].
+const COMMAND_HOOKS = Object.entries(JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks)
+  .flatMap(([event, groups]) =>
+    groups.flatMap((g) => g.hooks)
+      .filter((h) => h.type === "command")
+      .map((h) => [event, h.command.split(" ").at(-1)]));
+const GUARDS = COMMAND_HOOKS.filter(([event]) => event === "PreToolUse");
+const LIFECYCLE = COMMAND_HOOKS.filter(([event]) => event !== "PreToolUse");
+
+test("the guards under test include the security ones", () => {
+  const names = GUARDS.map(([, name]) => name);
+  for (const name of ["block-destructive-shell", "enforce-no-secrets", "enforce-sandbox-policy"]) {
+    assert.ok(names.includes(name), name);
+  }
+  assert.equal(GUARDS.length, 7);
+});
+
+test("every guard blocks (exit 2) while the daemon is still building", async () => {
   const root = plugin();
-  const env = fakeEnv(root, { FAKE_MS: "4000" });
-  const started = Date.now();
-  const out = launch(root, ["hook", "PreToolUse", "block-destructive-shell"], env);
-  assert.ok(Date.now() - started < 3500, "the hook returned before the 4 s build could finish");
-  assert.equal(out.status, 0, out.stderr);
-  assert.match(JSON.parse(out.stdout).systemMessage, /still building.*hooks are inactive/);
-  await until(() => isReady(root));
-  const ready = launch(root, ["hook", "SessionStart", "daemon-up"], env);
-  assert.equal(ready.stdout, "daemon hook SessionStart daemon-up\n");
+  const env = fakeEnv(root, { FAKE_MS: "20000", PP_GUARD_WAIT_MS: "1" });
+  for (const [event, name] of GUARDS) {
+    const out = launch(root, ["hook", event, name], env);
+    assert.equal(out.status, 2, `${name}: ${out.stderr}`);
+    assert.equal(out.stdout, "", name);
+    assert.match(out.stderr, new RegExp(`BLOCKED by ${name}: the daemon is still building`));
+    assert.match(out.stderr, /ensure-daemon\.mjs" --build.*\/mcp.*claude plugin disable pp.*PP_UNBUILT_GUARDS=allow/);
+    assert.ok(out.stderr.includes(paths(root).log), name);
+  }
+  await until(() => isReady(root), 60_000);
 });
 
-test("after a failed build a hook neither rebuilds nor blocks; other hooks stay quiet", () => {
+test("every guard blocks (exit 2) after a failed build, without rebuilding in the cooldown", () => {
   const root = plugin();
   launch(root, ["--build"], fakeEnv(root, { FAKE_FAIL: "1" }));
+  for (const [event, name] of GUARDS) {
+    const out = launch(root, ["hook", event, name]);
+    assert.equal(out.status, 2, `${name}: ${out.stderr}`);
+    assert.match(out.stderr, /the daemon build FAILED/);
+  }
   assert.deepStrictEqual(calls(root), ["ci"]);
-  const guard = launch(root, ["hook", "PreToolUse", "enforce-no-secrets"]);
-  assert.equal(guard.status, 0);
-  assert.match(JSON.parse(guard.stdout).systemMessage, /build failed/);
-  const stop = launch(root, ["hook", "Stop", "decision-log-required"]);
-  assert.equal(stop.status, 0);
-  assert.equal(stop.stdout, "");
-  assert.equal(existsSync(paths(root).lock), false);
-  assert.deepStrictEqual(calls(root), ["ci"]);
+});
+
+test("a guard waits for a running build and then runs the real guard", () => {
+  const root = plugin();
+  const out = launch(root, ["hook", "PreToolUse", "block-destructive-shell"], fakeEnv(root, { FAKE_MS: "2000" }));
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout, "daemon hook PreToolUse block-destructive-shell\n");
+});
+
+test("a guard that crashes while unbuilt blocks too", () => {
+  const root = plugin();
+  // A file where the lock directory goes: taking or reading the lock throws.
+  writeFileSync(paths(root).lock, "");
+  const out = launch(root, ["hook", "PreToolUse", "enforce-no-secrets"]);
+  assert.equal(out.status, 2, out.stderr);
+});
+
+test("lifecycle and advisory hooks exit 0 while building and after a failure", async () => {
+  const building = plugin();
+  const failed = plugin();
+  launch(failed, ["--build"], fakeEnv(failed, { FAKE_FAIL: "1" }));
+  const env = fakeEnv(building, { FAKE_MS: "8000" });
+  for (const [root, hookEnv] of [[building, env], [failed, fakeEnv(failed)]]) {
+    for (const [event, name] of LIFECYCLE) {
+      const out = launch(root, ["hook", event, name], hookEnv);
+      assert.equal(out.status, 0, `${name}: ${out.stderr}`);
+      if (name === "daemon-up") assert.match(JSON.parse(out.stdout).systemMessage, /guards BLOCK/);
+      else assert.equal(out.stdout, "", name);
+    }
+  }
+  assert.deepStrictEqual(calls(failed), ["ci"]);
+  await until(() => isReady(building), 60_000);
+});
+
+test("PP_UNBUILT_GUARDS=allow lets a guarded call through; other values do not", () => {
+  const root = plugin();
+  launch(root, ["--build"], fakeEnv(root, { FAKE_FAIL: "1" }));
+  const run = (value) =>
+    launch(root, ["hook", "PreToolUse", "block-destructive-shell"], fakeEnv(root, { PP_UNBUILT_GUARDS: value }));
+  const allowed = run("allow");
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(JSON.parse(allowed.stdout).systemMessage, /SKIPPED.*PP_UNBUILT_GUARDS=allow/);
+  for (const value of ["", "1", "true", "ALLOW"]) assert.equal(run(value).status, 2, value);
 });
 
 test("every plugin command starts at a file that exists", () => {

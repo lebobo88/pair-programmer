@@ -133,6 +133,10 @@ test(
       cwd: project, env, input: '{"prompt":"hi"}', encoding: "utf8", timeout: 60_000,
     });
     assert.doesNotMatch(hook, /still building|build failed/);
+    // A guard on the built install runs the real handler (execFileSync throws on exit 2).
+    execFileSync(process.execPath, [args[0], "hook", "PreToolUse", "block-destructive-shell"], {
+      cwd: project, env, input: '{"tool_name":"Bash","tool_input":{"command":"ls"}}', encoding: "utf8", timeout: 60_000,
+    });
     const list = run(CLAUDE, ["mcp", "list"]);
     t.diagnostic(list.trim());
     connected(list);

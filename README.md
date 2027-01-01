@@ -222,8 +222,17 @@ claude --plugin-dir /path/to/pair-programmer
 
 - **When it builds.** If either is missing, or the lockfile or plugin version changed since the launcher last built, it runs `npm ci` and `npm run build` in `daemon/`. A checkout you built by hand is never rebuilt. The build holds a lock, runs detached so it survives the process that started it, and logs to `daemon/.pp-build.log`.
 - **MCP servers** answer the handshake at once with no tools, then send `notifications/tools/list_changed` when the build finishes and the real server takes over. The build took about 30 to 40 s on a Windows test machine, longer than Claude Code's 30 s [connect timeout](https://code.claude.com/docs/en/mcp), and a plugin server that fails to connect is [skipped for 15 minutes](https://code.claude.com/docs/en/errors). For that first session the server's own instructions are not loaded, and a tool call made before the build ends returns "still building".
-- **Command hooks** never wait and never block. While the daemon is unbuilt they start the build, exit 0 and do nothing, so **pp's guard hooks are inactive until it finishes**. Session start and each skipped `PreToolUse` hook show a notice. After a failed build, hooks do not retry for 15 minutes; reconnecting a pp server in `/mcp` retries at once.
+- **Guard hooks fail closed.** Every `PreToolUse` command hook (destructive shell, secrets, sandbox policy, active run, vendor matrix, validator gate, RFC 2119) waits up to 18 s for a running build, then runs the real guard. If the daemon is still not ready, or the build failed, it exits 2 and **the tool call is blocked**. That covers shell commands and file writes in every project where the plugin is enabled.
+- **Other command hooks fail open.** `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd` start the build, exit 0 and do nothing. Session start shows a notice.
+- **After a failed build,** hooks do not retry the build for 15 minutes; guards stay closed throughout.
 - **`mcp_tool` hooks** may report a non-blocking error until the build finishes.
+
+**Recovering from a failed build.** None of these needs a tool that pp guards:
+
+1. Read `daemon/.pp-build.log` under the plugin's install directory and fix the cause (the block message prints the path).
+2. Retry: reconnect a pp server in `/mcp`, or run the printed `node ".../scripts/ensure-daemon.mjs" --build` in your own terminal.
+3. Or turn pp off from a terminal: `claude plugin disable pp`. A plugin that depends on pp, such as Hydra, is affected too.
+4. Or start Claude Code with `PP_UNBUILT_GUARDS=allow` in its environment. Guards are then skipped, with a notice, only while the daemon is unbuilt; any other value keeps them closed. Do not leave it set.
 
 Why not another mechanism: Claude Code's own [dependency install](https://code.claude.com/docs/en/plugins/loading) only covers a `package.json` at the plugin root, stops at 60 s and does not compile TypeScript, and a [`Setup` hook](https://code.claude.com/docs/en/hooks) does not run on every launch; the hooks reference recommends installing on first use. The build stays in the plugin root rather than [`${CLAUDE_PLUGIN_DATA}`](https://code.claude.com/docs/en/plugins-reference) because Claude Code copies each version to its own directory and `dist` reads repo files beside it.
 
