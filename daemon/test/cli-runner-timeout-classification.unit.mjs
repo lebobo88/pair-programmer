@@ -99,10 +99,16 @@ test("cli-runner: reject:false hang -> timedOut===true, and runTddCheck classifi
   // Schema minimum is 10_000ms.
   const { stage } = await bootstrapTddStage(project, `node ${script}`, 10_000);
 
-  const sizeBefore = cliRunner._activeChildrenSize();
+  // The run bootstrap above starts its own short-lived children (version and git
+  // probes); on a loaded host one can still be registered. Let them drain so the
+  // count below is the test command's alone (pair-programmer#120).
+  for (const end = Date.now() + 60_000; cliRunner._activeChildrenSize() > 0 && Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(cliRunner._activeChildrenSize(), 0, "bootstrap children must have drained");
   const row = await tddGate.runTddCheck({ stage_id: stage.stage_id, phase: "pre" });
 
   assert.equal(row.status, "execution_error", "a timed-out test command must not be scored pass/fail");
   assert.match(row.reason ?? "", /exceeded timeout/, "reason must name it a timeout, not an ordinary failure");
-  assert.equal(cliRunner._activeChildrenSize(), sizeBefore, "ACTIVE_CHILDREN must be empty again after the run");
+  assert.equal(cliRunner._activeChildrenSize(), 0, "ACTIVE_CHILDREN must be empty again after the run");
 });

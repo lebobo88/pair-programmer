@@ -234,15 +234,63 @@ function normalizeHookInput(raw: unknown): HookInput {
 
 export { normalizeHookInput };
 
+/**
+ * How long a CLI hook waits on a stdin that is silent and never closed. This is
+ * a hang guard, NOT a delivery budget: on a loaded host the payload can arrive
+ * seconds after the hook starts, and judging `{}` instead of it makes every
+ * blocking gate fail open (pair-programmer#120).
+ */
+const STDIN_IDLE_MS = 10_000;
+/**
+ * Cap on the whole read, so a sender that trickles bytes cannot keep re-arming
+ * the idle timer. The shortest declared hook timeout is 20 s
+ * (.claude/hook-timeouts.json); this leaves 8 s for node start and the handler.
+ */
+const STDIN_TOTAL_MS = 12_000;
+
+function isCompleteJsonObject(text: string): boolean {
+  const t = text.trim();
+  if (!t.startsWith("{") || !t.endsWith("}")) return false;
+  try { JSON.parse(t); return true; } catch { return false; }
+}
+
+/**
+ * Resolves on EOF, on a complete JSON payload, after STDIN_IDLE_MS of silence,
+ * or STDIN_TOTAL_MS after the read began; then releases stdin.
+ */
 async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
   return await new Promise<string>((resolve) => {
     let buf = "";
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onData = (c: string): void => {
+      buf += c;
+      if (isCompleteJsonObject(buf)) done();
+      else arm();
+    };
+    const done = (): void => {
+      clearTimeout(idle);
+      clearTimeout(total);
+      process.stdin.off("data", onData).off("end", done).off("error", done);
+      process.stdin.destroy(); // an open pipe would hold the event loop
+      resolve(buf);
+    };
+    // setImmediate: as for the idle timer, read what is already queued first.
+    const total = setTimeout(() => setImmediate(done), STDIN_TOTAL_MS);
+    const arm = (): void => {
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        // Timers run before I/O: let a starved process read what is already
+        // queued before concluding that stdin is silent.
+        const seen = buf.length;
+        setImmediate(() => { if (buf.length === seen) done(); });
+      }, STDIN_IDLE_MS);
+    };
     process.stdin.setEncoding("utf8");
-    process.stdin.on("data", c => { buf += c; });
-    process.stdin.on("end", () => resolve(buf));
-    process.stdin.on("error", () => resolve(buf));
-    // If stdin closes immediately (no piped input), fall through.
-    setTimeout(() => resolve(buf), 200);
+    process.stdin.on("data", onData);
+    process.stdin.on("end", done);
+    process.stdin.on("error", done);
+    arm();
   });
 }
 

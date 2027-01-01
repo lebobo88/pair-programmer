@@ -79,19 +79,22 @@ test("captureCliVersions: a null version from a timeout is distinguishable from 
 // ─── version-probe concurrency ──────────────────────────────────────────────
 
 test("captureCliVersions: five probes run concurrently, not sequentially", async () => {
-  const DELAY_MS = 200;
-  const start = Date.now();
-  const { versions } = await captureCliVersions(delayedProbe(DELAY_MS), 5000);
-  const elapsed = Date.now() - start;
+  // The property itself, with no wall clock (#120): every probe has started
+  // before any of them is allowed to finish. A sequential implementation would
+  // have started only one when the gate is read.
+  let started = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const gatedProbe = async () => { started++; await gate; return "1.0.0"; };
+  const pending = captureCliVersions(gatedProbe, 60_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  const startedTogether = started;
+  release();
+  const { versions } = await pending;
   for (const cli of ["codex", "agy", "claude", "git", "node"]) {
     assert.equal(versions[cli], "1.0.0");
   }
-  // Sequential would take ~5 * DELAY_MS = 1000ms; concurrent takes ~DELAY_MS.
-  // Assert well under 2x a single delay, per the required proof.
-  assert.ok(
-    elapsed < DELAY_MS * 2,
-    `expected concurrent probes to finish in well under ${DELAY_MS * 2}ms, took ${elapsed}ms`,
-  );
+  assert.equal(startedTogether, 5, "all five probes must be in flight at once");
 });
 
 test("captureCliVersions: fast probes leave every existing field unchanged", async () => {

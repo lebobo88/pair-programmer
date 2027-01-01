@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { setIsolatedProcessEnv, isolatedChildEnv } from "./fixtures/isolated-env.mjs";
+import { setIsolatedProcessEnv, isolatedChildEnv, HOOK_CHILD_TIMEOUT_MS } from "./fixtures/isolated-env.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DIST = join(__dirname, "..", "dist");
@@ -136,7 +136,7 @@ function runHookChild(event, name, payload, extraEnv = {}) {
       extra: { EIGHTS_SKIP_AUDIT_CHECK: "1", ...extraEnv },
     }).env,
     encoding: "utf8",
-    timeout: 20_000,
+    timeout: HOOK_CHILD_TIMEOUT_MS,
   });
   return res;
 }

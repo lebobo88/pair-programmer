@@ -35,9 +35,12 @@ async function withFakeEights() {
   delete process.env.PP_ECOSYSTEM_DISABLED;
   process.env.PP_EIGHTS_DAEMON = join(FIXTURES, "fake-eights-search.mjs");
   process.env.EIGHTS_HOME = bareHome;
+  // The probe's 3 s production cap is a cold-spawn of the fake: on a loaded host
+  // it degrades to "unavailable" and the branch reads as not taken (#120).
+  process.env.PP_ECOSYSTEM_PROBE_TIMEOUT_MS = "60000";
   return async () => {
     await eights.shutdown();
-    for (const key of ["PP_EIGHTS_DAEMON", "EIGHTS_HOME", "PP_ECOSYSTEM_DISABLED"]) {
+    for (const key of ["PP_EIGHTS_DAEMON", "EIGHTS_HOME", "PP_ECOSYSTEM_DISABLED", "PP_ECOSYSTEM_PROBE_TIMEOUT_MS"]) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
