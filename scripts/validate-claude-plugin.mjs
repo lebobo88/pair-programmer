@@ -33,6 +33,8 @@ const TEMPLATE = ".claude/settings.template.json";
 
 const ROOT_VAR = "${CLAUDE_PLUGIN_ROOT}";
 const DAEMON_PLACEHOLDER = "__PP_DAEMON__";
+// The plugin starts the daemon through the build-on-first-start launcher.
+const LAUNCHER = "scripts/ensure-daemon.mjs";
 const SOURCE_DIRS = { agents: ".claude/agents/", commands: ".claude/commands/", skills: ".claude/skills/" };
 const FLOORS = { agents: 42, commands: 24, skills: 11 };
 const HOOK_COUNT = 37;
@@ -153,7 +155,7 @@ function commandProblem(hook) {
 
 /** The template's hooks as the plugin should ship them. */
 function substituted(value) {
-  if (typeof value === "string") return value.split(DAEMON_PLACEHOLDER).join(`${ROOT_VAR}/daemon/dist/index.js`);
+  if (typeof value === "string") return value.split(DAEMON_PLACEHOLDER).join(`${ROOT_VAR}/${LAUNCHER}`);
   if (Array.isArray(value)) return value.map(substituted);
   if (!isObject(value)) return value;
   const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substituted(v)]));
