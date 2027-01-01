@@ -514,39 +514,33 @@ it("this file never reads .claude/settings.json (only settings.template.json)", 
 
 // "Near-instant" without measuring machine contention (#115). The bare wall time
 // of an import on a loaded host says how busy the host is. So three checks: CPU
-// time, no process started at load, and (for blocking that does neither) wall
-// time in excess of a baseline import timed in the same fresh child.
+// time, no process started at load, and (for blocking that does neither) the
+// wall time of module EVALUATION alone in a fresh child.
 //
-// The baseline is a generated module graph, not a single trivial module: its
-// cost (file reads and compiles) has to grow with load as the dispatcher's does,
-// or the difference grows with load too.
-// Sized to the dispatcher's own import cost (about 0.6-1 s idle; 800 modules
-// measured 0.66-0.76 s). It must not exceed that cost by much, or the 6 s
-// blocking case below would slip under the limit on a slow host.
-const BASELINE_MODULES = 700;
-const baselineDir = mkdtempSync(join(tmpdir(), "pp-import-baseline-"));
-for (let i = 0; i < BASELINE_MODULES; i++) {
-  const body = Array.from({ length: 40 }, (_, j) => `export function f${j}(a) { return a + ${i * j}; }`).join("\n");
-  writeFileSync(join(baselineDir, `m${i}.mjs`), body, "utf8");
-}
-const BASELINE = join(baselineDir, "index.mjs");
-writeFileSync(BASELINE, Array.from({ length: BASELINE_MODULES }, (_, i) => `import "./m${i}.mjs";`).join("\n"), "utf8");
+// Node reads, compiles and links a whole static graph before it evaluates any of
+// it. A marker imported ahead of the target therefore starts the clock after the
+// load-sensitive part, and module-scope blocking is all inside the timed span.
+// Nothing is subtracted, so load can only add to a block, never hide one.
+const probeDir = mkdtempSync(join(tmpdir(), "pp-import-probe-"));
+const MARKER = join(probeDir, "marker.mjs");
+writeFileSync(MARKER, "globalThis.__evalStart = performance.now();\n", "utf8");
 
-const EXCESS_LIMIT_MS = 5000;
+const EVAL_LIMIT_MS = 5000;
 
 /**
- * Import wall time of `url` minus the baseline's, both timed in one fresh child.
+ * Evaluation wall time of `url` and everything it imports, in a fresh child.
  * Returns the first attempt under the limit, else the smallest of `attempts`:
  * a load spike rarely hits every attempt, a blocking module always does.
  */
-function importExcessMs(url, attempts = 3) {
-  const probe =
-    "const time = async (u) => { const t = performance.now(); await import(u); return performance.now() - t; };" +
-    `const base = await time(${JSON.stringify(pathToFileURL(BASELINE).href)});` +
-    `const target = await time(${JSON.stringify(url)});` +
-    "process.stdout.write(String(target - base));";
+function importEvalMs(url, attempts = 3) {
+  const entry = join(probeDir, "entry.mjs");
+  writeFileSync(entry,
+    `import ${JSON.stringify(pathToFileURL(MARKER).href)};\n` +
+    `import ${JSON.stringify(url)};\n` +
+    "process.stdout.write(String(performance.now() - globalThis.__evalStart));\n", "utf8");
+  const probe = `await import(${JSON.stringify(pathToFileURL(entry).href)});`;
   let best = Infinity;
-  for (let i = 0; i < attempts && best >= EXCESS_LIMIT_MS; i++) {
+  for (let i = 0; i < attempts && best >= EVAL_LIMIT_MS; i++) {
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
       env: isolatedChildEnv().env, encoding: "utf8", timeout: HOOK_CHILD_TIMEOUT_MS,
     });
@@ -582,19 +576,19 @@ await itAsync("dispatcher.js imports cleanly with no side effects (no hook run, 
   listHookHandlers = mod.listHookHandlers;
   assert.deepEqual(launched, [], "import must not start a process at module scope");
   assert.ok(cpuMs < 5000, `import must be near-instant, used ${Math.round(cpuMs)} ms of CPU`);
-  const excess = importExcessMs(DISPATCHER_URL);
-  assert.ok(excess < EXCESS_LIMIT_MS,
-    `import must not block at module scope: ${Math.round(excess)} ms beyond the baseline import`);
+  const evalMs = importEvalMs(DISPATCHER_URL);
+  assert.ok(evalMs < EVAL_LIMIT_MS,
+    `import must not block at module scope: evaluation took ${Math.round(evalMs)} ms`);
 });
 
 it("the import check fails a module that blocks synchronously for 6 s at load, without using CPU", () => {
   // The dispatcher plus a blocking statement: what a regression would look like.
-  const blocking = join(baselineDir, "blocking.mjs");
+  const blocking = join(probeDir, "blocking.mjs");
   writeFileSync(blocking,
     `import ${JSON.stringify(DISPATCHER_URL)};\n` +
     "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);\n", "utf8");
-  const excess = importExcessMs(pathToFileURL(blocking).href, 1);
-  assert.ok(excess >= EXCESS_LIMIT_MS, `a 6 s block must exceed the limit, measured ${Math.round(excess)} ms`);
+  const evalMs = importEvalMs(pathToFileURL(blocking).href, 1);
+  assert.ok(evalMs >= EVAL_LIMIT_MS, `a 6 s block must exceed the limit, measured ${Math.round(evalMs)} ms`);
 });
 
 const EXPECTED_IMPLEMENTED = [
