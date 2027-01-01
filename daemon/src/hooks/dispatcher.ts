@@ -260,9 +260,10 @@ const OTHER_HOOK_TIMEOUT_MS = 20_000;
 export const HOOK_RESERVE_MS = 8_000;
 export const STDIN_MIN_MS = 1_000;
 
-function stdinTotalMs(event: string): number {
+/** Exported for tests; `uptimeSec` is injectable so the budget can be asserted exactly. */
+export function stdinTotalMs(event: string, uptimeSec: number = process.uptime()): number {
   const timeout = event === "PreToolUse" ? GUARD_HOOK_TIMEOUT_MS : OTHER_HOOK_TIMEOUT_MS;
-  const left = timeout - HOOK_RESERVE_MS - process.uptime() * 1000;
+  const left = timeout - HOOK_RESERVE_MS - uptimeSec * 1000;
   return Math.max(STDIN_MIN_MS, Math.min(STDIN_TOTAL_MS, left));
 }
 
