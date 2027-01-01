@@ -6,3 +6,5 @@ dist/
 # Scratch runtime dirs created (and self-cleaned) by test/artifact-validators.smoke.mjs
 # and test/smoke.mjs for each spawned daemon's temp project fixtures.
 test/.artifact-validators-runtime/
+.harness/
+.hydra/
